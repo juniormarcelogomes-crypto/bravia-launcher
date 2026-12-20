@@ -56,6 +56,7 @@ class MainActivity : AppCompatActivity() {
     private val prefs by lazy { getSharedPreferences("bravia_launcher_prefs", Context.MODE_PRIVATE) }
     private val recentPackages = mutableListOf<String>()
     private val posterCache = ConcurrentHashMap<String, Bitmap>()
+    private val providerCache = ConcurrentHashMap<String, String>()
 
     private val defaultPinnedPackages = listOf(
         "com.globo.globotv",
@@ -74,6 +75,7 @@ class MainActivity : AppCompatActivity() {
         weatherText = findViewById(resources.getIdentifier("weatherText", "id", packageName))
         topBar = findViewById(resources.getIdentifier("topBar", "id", packageName))
 
+        loadRecentPackages()
         setupTopFilters()
         setupTopUtilityBar()
         rebuildDock()
@@ -144,7 +146,7 @@ class MainActivity : AppCompatActivity() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(5), dp(8), dp(5))
+            setPadding(dp(5), dp(3), dp(5), dp(3))
             background = GradientDrawable().apply {
                 cornerRadius = dp(999).toFloat()
                 setColor(Color.parseColor("#CC0F172A"))
@@ -154,7 +156,7 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                marginEnd = dp(18)
+                marginEnd = dp(10)
             }
         }
 
@@ -173,13 +175,13 @@ class MainActivity : AppCompatActivity() {
                 isFocusable = true
                 isFocusableInTouchMode = true
                 layoutParams = LinearLayout.LayoutParams(
-                    if (isHdmi) dp(56) else dp(38),
-                    dp(34)
+                    if (isHdmi) dp(42) else dp(28),
+                    dp(26)
                 ).apply {
-                    if (idx < actions.lastIndex) marginEnd = dp(6)
+                    if (idx < actions.lastIndex) marginEnd = dp(3)
                 }
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(12).toFloat()
+                    cornerRadius = dp(10).toFloat()
                     setColor(Color.TRANSPARENT)
                 }
             }
@@ -195,7 +197,7 @@ class MainActivity : AppCompatActivity() {
 
             item.setOnFocusChangeListener { v, hasFocus ->
                 v.background = GradientDrawable().apply {
-                    cornerRadius = dp(12).toFloat()
+                    cornerRadius = dp(10).toFloat()
                     setColor(if (hasFocus) Color.parseColor("#3338BDF8") else Color.TRANSPARENT)
                     if (hasFocus) setStroke(dp(2), Color.parseColor("#38BDF8"))
                 }
@@ -228,52 +230,64 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun makeUtilityIcon(kind: String): Drawable {
-        val w = if (kind == "hdmi") dp(56) else dp(38)
-        val h = dp(34)
+        val w = if (kind == "hdmi") dp(42) else dp(28)
+        val h = dp(26)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             style = Paint.Style.STROKE
-            strokeWidth = dp(2).toFloat()
+            strokeWidth = dp(1).toFloat().coerceAtLeast(1.8f)
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         }
 
         when (kind) {
             "recent" -> {
-                val r = dp(8).toFloat()
+                val r = dp(6).toFloat()
                 canvas.drawCircle(w / 2f, h / 2f, r, paint)
                 canvas.drawLine(w / 2f, h / 2f, w / 2f, h / 2f - r * 0.55f, paint)
                 canvas.drawLine(w / 2f, h / 2f, w / 2f + r * 0.45f, h / 2f, paint)
             }
             "ram" -> {
-                val rect = RectF(w / 2f - dp(8), h / 2f - dp(8), w / 2f + dp(8), h / 2f + dp(8))
-                canvas.drawRoundRect(rect, dp(3).toFloat(), dp(3).toFloat(), paint)
-                canvas.drawLine(w / 2f - dp(4), h / 2f, w / 2f + dp(4), h / 2f, paint)
+                val rect = RectF(w / 2f - dp(6), h / 2f - dp(6), w / 2f + dp(6), h / 2f + dp(6))
+                canvas.drawRoundRect(rect, dp(2).toFloat(), dp(2).toFloat(), paint)
+                canvas.drawLine(w / 2f - dp(3), h / 2f, w / 2f + dp(3), h / 2f, paint)
             }
             "wifi" -> {
                 val cx = w / 2f
-                val cy = h / 2f + dp(5)
-                canvas.drawArc(RectF(cx - dp(10), cy - dp(14), cx + dp(10), cy + dp(6)), 215f, 110f, false, paint)
-                canvas.drawArc(RectF(cx - dp(6), cy - dp(9), cx + dp(6), cy + dp(3)), 215f, 110f, false, paint)
+                val cy = h / 2f + dp(4)
+                canvas.drawArc(RectF(cx - dp(8), cy - dp(11), cx + dp(8), cy + dp(5)), 215f, 110f, false, paint)
+                canvas.drawArc(RectF(cx - dp(5), cy - dp(7), cx + dp(5), cy + dp(3)), 215f, 110f, false, paint)
                 paint.style = Paint.Style.FILL
-                canvas.drawCircle(cx, cy, dp(2).toFloat(), paint)
+                canvas.drawCircle(cx, cy, dp(1).toFloat().coerceAtLeast(1.8f), paint)
             }
             "config" -> {
-                canvas.drawCircle(w / 2f, h / 2f, dp(7).toFloat(), paint)
-                canvas.drawCircle(w / 2f, h / 2f, dp(3).toFloat(), paint)
+                canvas.drawCircle(w / 2f, h / 2f, dp(5).toFloat(), paint)
+                canvas.drawCircle(w / 2f, h / 2f, dp(2).toFloat(), paint)
             }
             "hdmi" -> {
-                val rect = RectF(dp(8).toFloat(), dp(9).toFloat(), (w - dp(8)).toFloat(), (h - dp(9)).toFloat())
-                canvas.drawRoundRect(rect, dp(4).toFloat(), dp(4).toFloat(), paint)
+                val rect = RectF(dp(5).toFloat(), dp(6).toFloat(), (w - dp(5)).toFloat(), (h - dp(6)).toFloat())
+                canvas.drawRoundRect(rect, dp(3).toFloat(), dp(3).toFloat(), paint)
                 paint.style = Paint.Style.FILL
-                paint.textSize = dp(9).toFloat()
+                paint.textSize = dp(7).toFloat()
                 paint.textAlign = Paint.Align.CENTER
-                canvas.drawText("HDMI", w / 2f, h / 2f + dp(3), paint)
+                canvas.drawText("HDMI", w / 2f, h / 2f + dp(2), paint)
             }
         }
         return BitmapDrawable(resources, bmp)
+    }
+
+    private fun loadRecentPackages() {
+        val saved = prefs.getString("recent_apps", null).orEmpty()
+        recentPackages.clear()
+        if (saved.isNotBlank()) {
+            recentPackages.addAll(saved.split(",").map { it.trim() }.filter { it.isNotEmpty() })
+        }
+    }
+
+    private fun saveRecentPackages() {
+        prefs.edit().putString("recent_apps", recentPackages.distinct().take(12).joinToString(",")).apply()
     }
 
     private fun getPinnedPackages(): MutableList<String> {
@@ -413,493 +427,4 @@ class MainActivity : AppCompatActivity() {
                         setMargins(pad, pad, pad, dp(18))
                     }
                 }
-                scaleType = if (isWideBanner) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
-                setImageDrawable(drawable)
-            }
-            tile.addView(img)
-
-            tile.addView(
-                TextView(this).apply {
-                    text = label
-                    setTextColor(Color.WHITE)
-                    textSize = 9.5f
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                    gravity = Gravity.CENTER
-                    setPadding(dp(6), dp(2), dp(6), dp(2))
-                    setBackgroundColor(Color.parseColor("#B8090D16"))
-                    layoutParams = FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.WRAP_CONTENT,
-                        Gravity.BOTTOM
-                    )
-                }
-            )
-        } else {
-            tile.addView(
-                TextView(this).apply {
-                    text = glyph ?: ""
-                    setTextColor(Color.WHITE)
-                    textSize = 22f
-                    gravity = Gravity.CENTER
-                    layoutParams = FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.MATCH_PARENT
-                    ).apply {
-                        bottomMargin = dp(10)
-                    }
-                }
-            )
-            tile.addView(
-                TextView(this).apply {
-                    text = label
-                    setTextColor(Color.parseColor("#CBD5E1"))
-                    textSize = 9.5f
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                    gravity = Gravity.CENTER
-                    setPadding(dp(4), dp(1), dp(4), dp(3))
-                    layoutParams = FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.WRAP_CONTENT,
-                        Gravity.BOTTOM
-                    )
-                }
-            )
-        }
-
-        tile.setOnFocusChangeListener { v, hasFocus ->
-            (v as FrameLayout).foreground = makeBorderDrawable(focused = hasFocus, radiusPx = radiusPx)
-            val s = if (hasFocus) 1.05f else 1.0f
-            v.animate().scaleX(s).scaleY(s).setDuration(120).start()
-        }
-        tile.setOnClickListener { onClick() }
-        if (onLongClick != null) tile.setOnLongClickListener { onLongClick() }
-        return tile
-    }
-
-    private fun makeBorderDrawable(focused: Boolean, radiusPx: Float): GradientDrawable {
-        return GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = radiusPx
-            setColor(Color.TRANSPARENT)
-            setStroke(
-                if (focused) dp(3) else dp(1),
-                if (focused) Color.parseColor("#38BDF8") else Color.parseColor("#33FFFFFF")
-            )
-        }
-    }
-
-    private fun showHdmiMenu() {
-        val options = arrayOf("HDMI 1", "HDMI 2", "HDMI 3")
-        AlertDialog.Builder(this)
-            .setTitle("Entradas HDMI")
-            .setItems(options) { _, which -> openHdmiInput(which + 1) }
-            .show()
-    }
-
-    private fun showAddAppDialog() {
-        val pm = packageManager
-        val apps = getLaunchableApps()
-            .distinctBy { it.activityInfo.packageName }
-            .sortedBy { it.loadLabel(pm).toString().lowercase() }
-        val labels = apps.map { it.loadLabel(pm).toString() }.toTypedArray()
-
-        AlertDialog.Builder(this)
-            .setTitle("Adicionar à tela inicial")
-            .setItems(labels) { _, which ->
-                val pkg = apps[which].activityInfo.packageName
-                val updated = getPinnedPackages().apply {
-                    remove(pkg)
-                    add(pkg)
-                }
-                savePinnedPackages(updated)
-                rebuildDock()
-            }
-            .show()
-    }
-
-    private fun showAllAppsDialog() {
-        val pm = packageManager
-        val apps = getLaunchableApps()
-            .distinctBy { it.activityInfo.packageName }
-            .sortedBy { it.loadLabel(pm).toString().lowercase() }
-        val labels = apps.map { it.loadLabel(pm).toString() }.toTypedArray()
-
-        AlertDialog.Builder(this)
-            .setTitle("Todos os aplicativos")
-            .setItems(labels) { _, which -> launchPackage(apps[which].activityInfo.packageName) }
-            .show()
-    }
-
-    private fun getLaunchableApps() =
-        packageManager.queryIntentActivities(
-            Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER) },
-            0
-        ).ifEmpty {
-            packageManager.queryIntentActivities(
-                Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) },
-                0
-            )
-        }
-
-    private fun launchPackage(pkg: String) {
-        val intent = packageManager.getLeanbackLaunchIntentForPackage(pkg)
-            ?: packageManager.getLaunchIntentForPackage(pkg)
-        if (intent != null) {
-            recentPackages.remove(pkg)
-            recentPackages.add(0, pkg)
-            startActivitySafe(intent)
-        } else {
-            Toast.makeText(this, "Não foi possível abrir o app.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun openHdmiInput(port: Int) {
-        val candidates = listOf(
-            Intent("com.sony.dtv.intent.action.HDMI_$port"),
-            Intent(Intent.ACTION_VIEW).apply {
-                data = Uri.parse("content://android.media.tv/passthrough/com.sony.dtv.sc.inputservice/.TvInputService/HW$port")
-            }
-        )
-        for (intent in candidates) {
-            try {
-                startActivity(intent)
-                return
-            } catch (_: Exception) {
-            }
-        }
-        Toast.makeText(this, "Use o botão Input do controle para HDMI $port", Toast.LENGTH_SHORT).show()
-    }
-
-    private fun showRecentApps() {
-        sectionTitle?.textSize = 11f
-        sectionTitle?.text = "RECENTES"
-        contentContainer?.removeAllViews()
-        if (recentPackages.isEmpty()) {
-            addInfoCard("Nenhum app aberto nesta sessão.")
-            return
-        }
-        val pm = packageManager
-        recentPackages.forEach { pkg ->
-            val label = try {
-                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-            } catch (_: Exception) { pkg }
-            addTextCard(label, "Abrir aplicativo") { launchPackage(pkg) }
-        }
-    }
-
-    private fun loadTrending(reset: Boolean = true) {
-        if (isLoadingMedia) return
-        activeTab = "trending"
-        sectionTitle?.textSize = 11f
-        sectionTitle?.text = "EM ALTA (PT-BR)"
-        if (reset) {
-            trendingPage = 1
-            trendingItems.clear()
-        }
-        isLoadingMedia = true
-        lifecycleScope.launch {
-            var errorMsg: String? = null
-            try {
-                val fetched = TmdbClient.fetchTrending(trendingPage)
-                val existingIds = trendingItems.map { it.id }.toSet()
-                val added = fetched.filter { it.id !in existingIds }
-                trendingItems.addAll(added)
-                if (!reset && added.isEmpty()) {
-                    Toast.makeText(this@MainActivity, "Sem mais títulos novos em Em alta", Toast.LENGTH_SHORT).show()
-                }
-            } catch (e: Exception) {
-                errorMsg = "Erro TMDB: ${e.javaClass.simpleName}: ${e.message ?: "sem detalhes"}"
-            } finally {
-                isLoadingMedia = false
-                if (trendingItems.isEmpty() && errorMsg != null) {
-                    contentContainer?.removeAllViews()
-                    addInfoCard(errorMsg)
-                } else {
-                    renderMediaList(trendingItems, showLoadMore = trendingItems.isNotEmpty(), isDiscover = false)
-                }
-            }
-        }
-    }
-
-    private fun loadDiscover(reset: Boolean = false) {
-        if (isLoadingMedia) return
-        activeTab = "discover"
-        sectionTitle?.textSize = 11f
-        sectionTitle?.text = "DESCUBRA"
-        if (reset) {
-            discoverPage = 1
-            discoverItems.clear()
-        }
-        isLoadingMedia = true
-        lifecycleScope.launch {
-            var errorMsg: String? = null
-            try {
-                val fetched = TmdbClient.fetchDiscover(discoverPage)
-                val existingIds = discoverItems.map { it.id }.toSet()
-                val added = fetched.filter { it.id !in existingIds }
-                discoverItems.addAll(added)
-                if (!reset && added.isEmpty()) {
-                    Toast.makeText(this@MainActivity, "Sem mais títulos novos em Descubra", Toast.LENGTH_SHORT).show()
-                }
-            } catch (e: Exception) {
-                errorMsg = "Erro TMDB: ${e.javaClass.simpleName}: ${e.message ?: "sem detalhes"}"
-            } finally {
-                isLoadingMedia = false
-                if (discoverItems.isEmpty() && errorMsg != null) {
-                    contentContainer?.removeAllViews()
-                    addInfoCard(errorMsg)
-                } else {
-                    renderMediaList(discoverItems, showLoadMore = discoverItems.isNotEmpty(), isDiscover = true)
-                }
-            }
-        }
-    }
-
-    private fun renderMediaList(
-        items: List<MediaItem>,
-        showLoadMore: Boolean = false,
-        isDiscover: Boolean = true
-    ) {
-        val container = contentContainer ?: return
-        container.removeAllViews()
-        if (items.isEmpty()) {
-            addInfoCard("Sem indicações no momento. Verifique a internet ou a chave TMDB.")
-            return
-        }
-        items.forEach { item ->
-            val radiusPx = dp(14).toFloat()
-            val card = FrameLayout(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(128), dp(188)).apply {
-                    rightMargin = dp(8)
-                }
-                isFocusable = true
-                isFocusableInTouchMode = true
-                clipToOutline = true
-                outlineProvider = object : ViewOutlineProvider() {
-                    override fun getOutline(view: View, outline: Outline) {
-                        outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
-                    }
-                }
-                setBackgroundColor(Color.parseColor("#18202C"))
-                foreground = makeBorderDrawable(focused = false, radiusPx = radiusPx)
-            }
-
-            val posterView = ImageView(this).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-                scaleType = ImageView.ScaleType.CENTER_CROP
-            }
-            card.addView(posterView)
-
-            if (item.posterUrl.isNotEmpty()) {
-                val cached = posterCache[item.posterUrl]
-                if (cached != null) {
-                    posterView.setImageBitmap(cached)
-                } else {
-                    lifecycleScope.launch(Dispatchers.IO) {
-                        try {
-                            val conn = (URL(item.posterUrl).openConnection() as HttpURLConnection).apply {
-                                connectTimeout = 6000
-                                readTimeout = 6000
-                            }
-                            conn.inputStream.use { stream ->
-                                val bmp = BitmapFactory.decodeStream(stream)
-                                if (bmp != null) {
-                                    posterCache[item.posterUrl] = bmp
-                                    withContext(Dispatchers.Main) { posterView.setImageBitmap(bmp) }
-                                }
-                            }
-                        } catch (_: Exception) {
-                        }
-                    }
-                }
-            }
-
-            val metaBox = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(8), dp(6), dp(8), dp(7))
-                setBackgroundColor(Color.parseColor("#D9090D16"))
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.BOTTOM
-                )
-            }
-            metaBox.addView(TextView(this).apply {
-                text = item.title
-                setTextColor(Color.WHITE)
-                textSize = 11f
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            })
-            metaBox.addView(TextView(this).apply {
-                text = "${item.genre} • ★ ${item.rating}"
-                setTextColor(Color.parseColor("#CBD5E1"))
-                textSize = 9.5f
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            })
-            card.addView(metaBox)
-
-            card.setOnFocusChangeListener { v, hasFocus ->
-                (v as FrameLayout).foreground = makeBorderDrawable(focused = hasFocus, radiusPx = radiusPx)
-                val s = if (hasFocus) 1.05f else 1.0f
-                v.animate().scaleX(s).scaleY(s).setDuration(120).start()
-            }
-            card.setOnClickListener {
-                lifecycleScope.launch {
-                    val (ytKey, _) = TmdbClient.fetchTrailerYouTubeKey(item.mediaType, item.id)
-                    if (ytKey != null) {
-                        val url = Uri.parse("https://www.youtube.com/watch?v=$ytKey")
-                        val tizenPkg = findTizenTubePackage()
-                        val tizenIntent = if (tizenPkg != null) {
-                            Intent(Intent.ACTION_VIEW, url).apply { setPackage(tizenPkg) }
-                        } else {
-                            null
-                        }
-                        if (tizenIntent != null && tizenIntent.resolveActivity(packageManager) != null) {
-                            startActivitySafe(tizenIntent)
-                        } else {
-                            startActivitySafe(Intent(Intent.ACTION_VIEW, url))
-                        }
-                    } else {
-                        Toast.makeText(this@MainActivity, "Trailer não encontrado", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-            container.addView(card)
-        }
-
-        if (showLoadMore) {
-            val radiusPx = dp(14).toFloat()
-            val moreCard = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(dp(110), dp(188)).apply {
-                    rightMargin = dp(8)
-                }
-                isFocusable = true
-                isFocusableInTouchMode = true
-                background = GradientDrawable().apply {
-                    cornerRadius = radiusPx
-                    setColor(Color.parseColor("#131A26"))
-                    setStroke(dp(1), Color.parseColor("#44FFFFFF"))
-                }
-                setOnFocusChangeListener { v, hasFocus ->
-                    v.background = GradientDrawable().apply {
-                        cornerRadius = radiusPx
-                        setColor(Color.parseColor(if (hasFocus) "#0F2942" else "#131A26"))
-                        setStroke(
-                            dp(if (hasFocus) 3 else 1),
-                            Color.parseColor(if (hasFocus) "#38BDF8" else "#44FFFFFF")
-                        )
-                    }
-                    val s = if (hasFocus) 1.05f else 1.0f
-                    v.animate().scaleX(s).scaleY(s).setDuration(120).start()
-                }
-                setOnClickListener {
-                    if (isLoadingMedia) return@setOnClickListener
-                    if (isDiscover) {
-                        discoverPage += 1
-                        loadDiscover(reset = false)
-                    } else {
-                        trendingPage += 1
-                        loadTrending(reset = false)
-                    }
-                }
-            }
-            moreCard.addView(TextView(this).apply {
-                text = "+"
-                setTextColor(Color.parseColor("#38BDF8"))
-                textSize = 26f
-                gravity = Gravity.CENTER
-            })
-            moreCard.addView(TextView(this).apply {
-                text = "Mais títulos"
-                setTextColor(Color.WHITE)
-                textSize = 12f
-                gravity = Gravity.CENTER
-            })
-            container.addView(moreCard)
-        }
-    }
-
-    private fun addInfoCard(text: String) {
-        contentContainer?.addView(
-            TextView(this).apply {
-                this.text = text
-                setTextColor(Color.LTGRAY)
-                textSize = 14f
-                setPadding(dp(16), dp(12), dp(16), dp(12))
-            }
-        )
-    }
-
-    private fun addTextCard(title: String, subtitle: String, onClick: () -> Unit) {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(dp(180), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                rightMargin = dp(10)
-            }
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            isFocusable = true
-            isFocusableInTouchMode = true
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(Color.parseColor("#18202C"))
-            }
-            setOnClickListener { onClick() }
-        }
-        box.addView(TextView(this).apply {
-            text = title
-            setTextColor(Color.WHITE)
-            textSize = 13f
-        })
-        box.addView(TextView(this).apply {
-            text = subtitle
-            setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 11f
-        })
-        contentContainer?.addView(box)
-    }
-
-    private fun loadWeather() {
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                val json = JSONObject(
-                    URL("https://api.open-meteo.com/v1/forecast?latitude=-5.06&longitude=-42.46&current_weather=true").readText()
-                )
-                val temp = json.getJSONObject("current_weather").optDouble("temperature", 37.0)
-                withContext(Dispatchers.Main) {
-                    weatherText?.text = "${temp.toInt()}°C • Altos, PI"
-                }
-            } catch (_: Exception) {
-                withContext(Dispatchers.Main) { weatherText?.text = "Altos, PI" }
-            }
-        }
-    }
-
-    private fun startActivitySafe(intent: Intent) {
-        try {
-            startActivity(intent)
-        } catch (_: Exception) {
-            Toast.makeText(this, "Ação indisponível neste aparelho.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-
-    private fun findTizenTubePackage(): String? {
-        return getLaunchableApps()
-            .firstOrNull {
-                val pkg = it.activityInfo.packageName.lowercase()
-                val label = it.loadLabel(packageManager).toString().lowercase()
-                pkg.contains("tizentube") || label.contains("tizentube")
-            }
-            ?.activityInfo?.packageName
-    }
-}
+                scaleType = if (isWideBanner
