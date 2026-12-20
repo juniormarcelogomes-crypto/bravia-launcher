@@ -78,7 +78,7 @@ class MainActivity : AppCompatActivity() {
         setupTopUtilityBar()
         rebuildDock()
         loadWeather()
-        loadTrending()
+        loadTrending(reset = true)
     }
 
     private fun setupTopFilters() {
@@ -131,7 +131,7 @@ class MainActivity : AppCompatActivity() {
         btnTrending?.setOnClickListener {
             activeTab = "trending"
             refreshTabs()
-            loadTrending()
+            loadTrending(reset = true)
         }
 
         refreshTabs()
@@ -665,98 +665,3 @@ class MainActivity : AppCompatActivity() {
             }
 
             val posterView = ImageView(this).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-                scaleType = ImageView.ScaleType.CENTER_CROP
-            }
-            card.addView(posterView)
-
-            if (item.posterUrl.isNotEmpty()) {
-                val cached = posterCache[item.posterUrl]
-                if (cached != null) {
-                    posterView.setImageBitmap(cached)
-                } else {
-                    lifecycleScope.launch(Dispatchers.IO) {
-                        try {
-                            val conn = (URL(item.posterUrl).openConnection() as HttpURLConnection).apply {
-                                connectTimeout = 6000
-                                readTimeout = 6000
-                            }
-                            conn.inputStream.use { stream ->
-                                val bmp = BitmapFactory.decodeStream(stream)
-                                if (bmp != null) {
-                                    posterCache[item.posterUrl] = bmp
-                                    withContext(Dispatchers.Main) { posterView.setImageBitmap(bmp) }
-                                }
-                            }
-                        } catch (_: Exception) {
-                        }
-                    }
-                }
-            }
-
-            val metaBox = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(8), dp(6), dp(8), dp(7))
-                setBackgroundColor(Color.parseColor("#D9090D16"))
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.BOTTOM
-                )
-            }
-            metaBox.addView(TextView(this).apply {
-                text = item.title
-                setTextColor(Color.WHITE)
-                textSize = 11f
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            })
-            metaBox.addView(TextView(this).apply {
-                text = "${item.genre} • ★ ${item.rating}"
-                setTextColor(Color.parseColor("#CBD5E1"))
-                textSize = 9.5f
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            })
-            card.addView(metaBox)
-
-            card.setOnFocusChangeListener { v, hasFocus ->
-                (v as FrameLayout).foreground = makeBorderDrawable(focused = hasFocus, radiusPx = radiusPx)
-                val s = if (hasFocus) 1.05f else 1.0f
-                v.animate().scaleX(s).scaleY(s).setDuration(120).start()
-            }
-            card.setOnClickListener {
-                lifecycleScope.launch {
-                    val (ytKey, _) = TmdbClient.fetchTrailerYouTubeKey(item.mediaType, item.id)
-                    if (ytKey != null) {
-                        startActivitySafe(
-                            Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$ytKey"))
-                        )
-                    } else {
-                        Toast.makeText(this@MainActivity, "Trailer não encontrado", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-            container.addView(card)
-        }
-
-        if (showLoadMore) {
-            val radiusPx = dp(14).toFloat()
-            val moreCard = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(dp(110), dp(188)).apply {
-                    rightMargin = dp(8)
-                }
-                isFocusable = true
-                isFocusableInTouchMode = true
-                background = GradientDrawable().apply {
-                    cornerRadius = radiusPx
-                    setColor(Color.parseColor("#131A26"))
-                    setStroke(dp(1), Color.parseColor("#44FFFFFF"))
-                }
-                setOnFocusChangeListener { v, hasFocus ->
-                    v
