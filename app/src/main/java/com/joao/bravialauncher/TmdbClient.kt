@@ -17,7 +17,6 @@ data class MediaItem(
 
 object TmdbClient {
 
-    // Cole sua chave v3 do TMDB entre as aspas abaixo
     private const val API_KEY = "SUA_CHAVE_TMDB_AQUI"
 
     private val genreMap = mapOf(
@@ -109,3 +108,15 @@ object TmdbClient {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             connectTimeout = 7000
             readTimeout = 7000
+        }
+        return try {
+            if (conn.responseCode !in 200..299) {
+                null
+            } else {
+                conn.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+}
