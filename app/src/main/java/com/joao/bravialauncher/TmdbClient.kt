@@ -8,11 +8,12 @@ import java.net.URL
 data class MediaItem(
     val id: Int,
     val title: String,
-    val mediaType: String, // "movie" ou "tv"
+    val mediaType: String,
     val genre: String,
     val providerName: String,
     val isBrazilianAudioLikely: Boolean,
-    val rating: String
+    val rating: String,
+    val posterUrl: String = ""
 )
 
 object TmdbClient {
@@ -25,12 +26,10 @@ object TmdbClient {
     )
 
     suspend fun fetchTrending(): List<MediaItem> = withContext(Dispatchers.IO) {
-        if (apiKey == "SUA_CHAVE_TMDB_AQUI" || apiKey.isBlank()) {
-            return@withContext emptyList()
-        }
+        if (apiKey == "SUA_CHAVE_TMDB_AQUI" || apiKey.isBlank()) return@withContext emptyList()
         try {
             val url = "https://api.themoviedb.org/3/trending/all/week?language=pt-BR&api_key=$apiKey"
-            val arr = JSONObject(URL(url).readText()).getJSONArray("results")
+            val arr = JSONObject(readUrlWithTimeout(url)).getJSONArray("results")
             val list = mutableListOf<MediaItem>()
 
             for (i in 0 until minOf(arr.length(), 10)) {
@@ -45,17 +44,21 @@ object TmdbClient {
                     genreMap[gIds.getInt(0)] ?: "Filme/Série"
                 } else "Destaque"
                 val rating = String.format("%.1f", obj.optDouble("vote_average", 0.0))
+                val posterPath = obj.optString("poster_path", "")
+                val posterUrl = if (posterPath.isNotEmpty() && posterPath != "null") {
+                    "https://image.tmdb.org/t/p/w342$posterPath"
+                } else ""
 
-                val provider = fetchBrProvider(type, id)
                 list.add(
                     MediaItem(
                         id = id,
                         title = title,
                         mediaType = type,
                         genre = genreName,
-                        providerName = provider,
-                        isBrazilianAudioLikely = (lang == "pt" || provider.isNotEmpty()),
-                        rating = rating
+                        providerName = "",
+                        isBrazilianAudioLikely = (lang == "pt"),
+                        rating = rating,
+                        posterUrl = posterUrl
                     )
                 )
             }
@@ -69,11 +72,10 @@ object TmdbClient {
         withContext(Dispatchers.IO) {
             if (apiKey == "SUA_CHAVE_TMDB_AQUI" || apiKey.isBlank()) return@withContext emptyList()
             try {
-                // 8 = Netflix, 119 = Prime Video, 307 = Globoplay
                 val providers = providerFilterId ?: "8|119|307"
                 val url =
                     "https://api.themoviedb.org/3/discover/movie?language=pt-BR&watch_region=BR&with_watch_monetization_types=flatrate&with_watch_providers=$providers&sort_by=vote_average.desc&vote_count.gte=200&api_key=$apiKey"
-                val arr = JSONObject(URL(url).readText()).getJSONArray("results")
+                val arr = JSONObject(readUrlWithTimeout(url)).getJSONArray("results")
                 val list = mutableListOf<MediaItem>()
                 for (i in 0 until minOf(arr.length(), 10)) {
                     val obj = arr.getJSONObject(i)
@@ -84,10 +86,11 @@ object TmdbClient {
                         genreMap[gIds.getInt(0)] ?: "Indicação"
                     } else "Indicação"
                     val rating = String.format("%.1f", obj.optDouble("vote_average", 0.0))
-                    val provider = fetchBrProvider("movie", id)
-                    list.add(
-                        MediaItem(id, title, "movie", genreName, provider, true, rating)
-                    )
+                    val posterPath = obj.optString("poster_path", "")
+                    val posterUrl = if (posterPath.isNotEmpty() && posterPath != "null") {
+                        "https://image.tmdb.org/t/p/w342$posterPath"
+                    } else ""
+                    list.add(MediaItem(id, title, "movie", genreName, "Streaming BR", true, rating, posterUrl))
                 }
                 list
             } catch (_: Exception) {
@@ -95,28 +98,15 @@ object TmdbClient {
             }
         }
 
-    private fun fetchBrProvider(type: String, id: Int): String {
-        return try {
-            val url = "https://api.themoviedb.org/3/$type/$id/watch/providers?api_key=$apiKey"
-            val br = JSONObject(URL(url).readText()).getJSONObject("results").optJSONObject("BR")
-            val flatrate = br?.optJSONArray("flatrate")
-            if (flatrate != null && flatrate.length() > 0) {
-                flatrate.getJSONObject(0).optString("provider_name", "")
-            } else ""
-        } catch (_: Exception) {
-            ""
-        }
-    }
-
     suspend fun fetchTrailerYouTubeKey(type: String, id: Int): Pair<String?, Boolean> =
         withContext(Dispatchers.IO) {
             try {
                 val urlPt = "https://api.themoviedb.org/3/$type/$id/videos?language=pt-BR&api_key=$apiKey"
-                val keyPt = extractTrailerKey(JSONObject(URL(urlPt).readText()))
+                val keyPt = extractTrailerKey(JSONObject(readUrlWithTimeout(urlPt)))
                 if (keyPt != null) return@withContext Pair(keyPt, true)
 
                 val urlEn = "https://api.themoviedb.org/3/$type/$id/videos?language=en-US&api_key=$apiKey"
-                val keyEn = extractTrailerKey(JSONObject(URL(urlEn).readText()))
+                val keyEn = extractTrailerKey(JSONObject(readUrlWithTimeout(urlEn)))
                 Pair(keyEn, false)
             } catch (_: Exception) {
                 Pair(null, false)
@@ -132,5 +122,13 @@ object TmdbClient {
             }
         }
         return null
+    }
+
+    private fun readUrlWithTimeout(urlStr: String): String {
+        val conn = (URL(urlStr).openConnection() as java.net.HttpURLConnection).apply {
+            connectTimeout = 7000
+            readTimeout = 7000
+        }
+        conn.inputStream.bufferedReader().use { return it.readText() }
     }
 }
