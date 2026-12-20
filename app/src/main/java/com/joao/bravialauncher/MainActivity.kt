@@ -110,7 +110,6 @@ class MainActivity : AppCompatActivity() {
         setupTopUtilityBar()
         setupFlamengoCard()
         rebuildDock()
-        restoreForegroundLayers()
         loadWeather()
         loadFootballMatches(openList = false)
         startFlamengoSmartPolling()
