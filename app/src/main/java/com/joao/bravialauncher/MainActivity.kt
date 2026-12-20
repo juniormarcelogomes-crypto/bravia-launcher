@@ -16,6 +16,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -44,6 +45,10 @@ class MainActivity : AppCompatActivity() {
     private var weatherText: TextView? = null
     private var topBar: LinearLayout? = null
     private var utilitiesBar: LinearLayout? = null
+
+    private var activeTab = "trending"
+    private var discoverPage = 1
+    private val discoverItems = mutableListOf<MediaItem>()
 
     private val prefs by lazy { getSharedPreferences("bravia_launcher_prefs", Context.MODE_PRIVATE) }
     private val recentPackages = mutableListOf<String>()
@@ -80,33 +85,53 @@ class MainActivity : AppCompatActivity() {
         val btnDiscover = if (discoverId != 0) findViewById<Button?>(discoverId) else null
         val btnTrending = if (trendingId != 0) findViewById<Button?>(trendingId) else null
 
-        fun stylePill(btn: Button?, active: Boolean) {
+        fun applyPillStyle(btn: Button?, active: Boolean, focused: Boolean) {
             btn ?: return
+            btn.isFocusable = true
+            btn.isFocusableInTouchMode = true
+            btn.textSize = 11f
             btn.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(999).toFloat()
-                setColor(Color.parseColor(if (active) "#1E293B" else "#111827"))
+                setColor(
+                    Color.parseColor(
+                        when {
+                            focused -> "#0F2942"
+                            active -> "#1E293B"
+                            else -> "#111827"
+                        }
+                    )
+                )
                 setStroke(
-                    dp(if (active) 2 else 1),
-                    Color.parseColor(if (active) "#38BDF8" else "#33FFFFFF")
+                    dp(if (focused || active) 3 else 1),
+                    Color.parseColor(if (focused || active) "#38BDF8" else "#44FFFFFF")
                 )
             }
-            btn.setTextColor(Color.parseColor(if (active) "#FFFFFF" else "#CBD5E1"))
+            btn.setTextColor(Color.parseColor(if (focused || active) "#FFFFFF" else "#CBD5E1"))
+            val scale = if (focused) 1.05f else 1.0f
+            btn.animate().scaleX(scale).scaleY(scale).setDuration(100).start()
         }
 
-        stylePill(btnTrending, true)
-        stylePill(btnDiscover, false)
+        fun refreshTabs() {
+            applyPillStyle(btnDiscover, activeTab == "discover", btnDiscover?.isFocused == true)
+            applyPillStyle(btnTrending, activeTab == "trending", btnTrending?.isFocused == true)
+        }
+
+        btnDiscover?.setOnFocusChangeListener { _, _ -> refreshTabs() }
+        btnTrending?.setOnFocusChangeListener { _, _ -> refreshTabs() }
 
         btnDiscover?.setOnClickListener {
-            stylePill(btnDiscover, true)
-            stylePill(btnTrending, false)
-            loadDiscover()
+            activeTab = "discover"
+            refreshTabs()
+            loadDiscover(reset = true)
         }
         btnTrending?.setOnClickListener {
-            stylePill(btnTrending, true)
-            stylePill(btnDiscover, false)
+            activeTab = "trending"
+            refreshTabs()
             loadTrending()
         }
+
+        refreshTabs()
     }
 
     private fun setupTopUtilityBar() {
@@ -299,8 +324,8 @@ class MainActivity : AppCompatActivity() {
                     label = label,
                     drawable = bannerOrIcon,
                     glyph = null,
-                    widthDp = 176,
-                    heightDp = 104,
+                    widthDp = 118,
+                    heightDp = 68,
                     onClick = { launchPackage(pkg) },
                     onLongClick = {
                         AlertDialog.Builder(this)
@@ -322,8 +347,8 @@ class MainActivity : AppCompatActivity() {
                 label = "Adicionar",
                 drawable = null,
                 glyph = "+",
-                widthDp = 124,
-                heightDp = 104,
+                widthDp = 84,
+                heightDp = 68,
                 onClick = { showAddAppDialog() },
                 onLongClick = null
             )
@@ -334,8 +359,8 @@ class MainActivity : AppCompatActivity() {
                 label = "Todos os apps",
                 drawable = null,
                 glyph = "≡",
-                widthDp = 148,
-                heightDp = 104,
+                widthDp = 102,
+                heightDp = 68,
                 onClick = { showAllAppsDialog() },
                 onLongClick = null
             )
@@ -351,10 +376,10 @@ class MainActivity : AppCompatActivity() {
         onClick: () -> Unit,
         onLongClick: (() -> Boolean)?
     ): FrameLayout {
-        val radiusPx = dp(20).toFloat()
+        val radiusPx = dp(14).toFloat()
         val tile = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(widthDp), dp(heightDp)).apply {
-                rightMargin = dp(14)
+                rightMargin = dp(8)
             }
             isFocusable = true
             isFocusableInTouchMode = true
@@ -381,8 +406,8 @@ class MainActivity : AppCompatActivity() {
                     FrameLayout.LayoutParams.MATCH_PARENT
                 ).apply {
                     if (!isWideBanner) {
-                        val pad = dp(12)
-                        setMargins(pad, pad, pad, dp(22))
+                        val pad = dp(8)
+                        setMargins(pad, pad, pad, dp(18))
                     }
                 }
                 scaleType = if (isWideBanner) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
@@ -394,10 +419,11 @@ class MainActivity : AppCompatActivity() {
                 TextView(this).apply {
                     text = label
                     setTextColor(Color.WHITE)
-                    textSize = 11f
+                    textSize = 9.5f
                     maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
                     gravity = Gravity.CENTER
-                    setPadding(dp(8), dp(3), dp(8), dp(3))
+                    setPadding(dp(6), dp(2), dp(6), dp(2))
                     setBackgroundColor(Color.parseColor("#B8090D16"))
                     layoutParams = FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
@@ -411,13 +437,13 @@ class MainActivity : AppCompatActivity() {
                 TextView(this).apply {
                     text = glyph ?: ""
                     setTextColor(Color.WHITE)
-                    textSize = 30f
+                    textSize = 22f
                     gravity = Gravity.CENTER
                     layoutParams = FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
                         FrameLayout.LayoutParams.MATCH_PARENT
                     ).apply {
-                        bottomMargin = dp(12)
+                        bottomMargin = dp(10)
                     }
                 }
             )
@@ -425,10 +451,11 @@ class MainActivity : AppCompatActivity() {
                 TextView(this).apply {
                     text = label
                     setTextColor(Color.parseColor("#CBD5E1"))
-                    textSize = 11f
+                    textSize = 9.5f
                     maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
                     gravity = Gravity.CENTER
-                    setPadding(dp(6), dp(2), dp(6), dp(4))
+                    setPadding(dp(4), dp(1), dp(4), dp(3))
                     layoutParams = FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
                         FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -440,7 +467,7 @@ class MainActivity : AppCompatActivity() {
 
         tile.setOnFocusChangeListener { v, hasFocus ->
             (v as FrameLayout).foreground = makeBorderDrawable(focused = hasFocus, radiusPx = radiusPx)
-            val s = if (hasFocus) 1.06f else 1.0f
+            val s = if (hasFocus) 1.05f else 1.0f
             v.animate().scaleX(s).scaleY(s).setDuration(120).start()
         }
         tile.setOnClickListener { onClick() }
@@ -454,7 +481,7 @@ class MainActivity : AppCompatActivity() {
             cornerRadius = radiusPx
             setColor(Color.TRANSPARENT)
             setStroke(
-                if (focused) dp(4) else dp(1),
+                if (focused) dp(3) else dp(1),
                 if (focused) Color.parseColor("#38BDF8") else Color.parseColor("#33FFFFFF")
             )
         }
@@ -543,6 +570,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showRecentApps() {
+        sectionTitle?.textSize = 11f
         sectionTitle?.text = "RECENTES"
         contentContainer?.removeAllViews()
         if (recentPackages.isEmpty()) {
@@ -559,16 +587,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadTrending() {
+        activeTab = "trending"
+        sectionTitle?.textSize = 11f
         sectionTitle?.text = "EM ALTA (PT-BR)"
-        lifecycleScope.launch { renderMediaList(TmdbClient.fetchTrending()) }
+        lifecycleScope.launch { renderMediaList(TmdbClient.fetchTrending(), showLoadMore = false) }
     }
 
-    private fun loadDiscover() {
+    private fun loadDiscover(reset: Boolean = false) {
+        activeTab = "discover"
+        sectionTitle?.textSize = 11f
         sectionTitle?.text = "DESCUBRA"
-        lifecycleScope.launch { renderMediaList(TmdbClient.fetchDiscover()) }
+        if (reset) {
+            discoverPage = 1
+            discoverItems.clear()
+        }
+        lifecycleScope.launch {
+            val fetched = try {
+                TmdbClient.fetchDiscover(discoverPage)
+            } catch (_: NoSuchMethodError) {
+                TmdbClient.fetchDiscover()
+            }
+            val existingIds = discoverItems.map { it.id }.toSet()
+            discoverItems.addAll(fetched.filter { it.id !in existingIds })
+            renderMediaList(discoverItems, showLoadMore = true)
+        }
     }
 
-    private fun renderMediaList(items: List<MediaItem>) {
+    private fun renderMediaList(items: List<MediaItem>, showLoadMore: Boolean = false) {
         val container = contentContainer ?: return
         container.removeAllViews()
         if (items.isEmpty()) {
@@ -576,10 +621,10 @@ class MainActivity : AppCompatActivity() {
             return
         }
         items.forEach { item ->
-            val radiusPx = dp(18).toFloat()
+            val radiusPx = dp(14).toFloat()
             val card = FrameLayout(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(220), dp(290)).apply {
-                    rightMargin = dp(14)
+                layoutParams = LinearLayout.LayoutParams(dp(128), dp(188)).apply {
+                    rightMargin = dp(8)
                 }
                 isFocusable = true
                 isFocusableInTouchMode = true
@@ -628,8 +673,8 @@ class MainActivity : AppCompatActivity() {
 
             val metaBox = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(12), dp(10), dp(12), dp(12))
-                setBackgroundColor(Color.parseColor("#CC090D16"))
+                setPadding(dp(8), dp(6), dp(8), dp(7))
+                setBackgroundColor(Color.parseColor("#D9090D16"))
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -639,14 +684,16 @@ class MainActivity : AppCompatActivity() {
             metaBox.addView(TextView(this).apply {
                 text = item.title
                 setTextColor(Color.WHITE)
-                textSize = 14f
-                maxLines = 2
+                textSize = 11f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
             })
             metaBox.addView(TextView(this).apply {
                 text = "${item.genre} • ★ ${item.rating}"
                 setTextColor(Color.parseColor("#CBD5E1"))
-                textSize = 11f
+                textSize = 9.5f
                 maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
             })
             card.addView(metaBox)
 
@@ -669,6 +716,50 @@ class MainActivity : AppCompatActivity() {
             }
             container.addView(card)
         }
+
+        if (showLoadMore) {
+            val radiusPx = dp(14).toFloat()
+            val moreCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(110), dp(188)).apply {
+                    rightMargin = dp(8)
+                }
+                isFocusable = true
+                isFocusableInTouchMode = true
+                background = GradientDrawable().apply {
+                    cornerRadius = radiusPx
+                    setColor(Color.parseColor("#131A26"))
+                    setStroke(dp(1), Color.parseColor("#44FFFFFF"))
+                }
+                setOnFocusChangeListener { v, hasFocus ->
+                    v.background = GradientDrawable().apply {
+                        cornerRadius = radiusPx
+                        setColor(Color.parseColor(if (hasFocus) "#0F2942" else "#131A26"))
+                        setStroke(dp(if (hasFocus) 3 else 1), Color.parseColor(if (hasFocus) "#38BDF8" else "#44FFFFFF"))
+                    }
+                    val s = if (hasFocus) 1.05f else 1.0f
+                    v.animate().scaleX(s).scaleY(s).setDuration(120).start()
+                }
+                setOnClickListener {
+                    discoverPage += 1
+                    loadDiscover(reset = false)
+                }
+            }
+            moreCard.addView(TextView(this).apply {
+                text = "+"
+                setTextColor(Color.parseColor("#38BDF8"))
+                textSize = 26f
+                gravity = Gravity.CENTER
+            })
+            moreCard.addView(TextView(this).apply {
+                text = "Mais títulos"
+                setTextColor(Color.WHITE)
+                textSize = 11f
+                gravity = Gravity.CENTER
+            })
+            container.addView(moreCard)
+        }
     }
 
     private fun addInfoCard(text: String) {
@@ -676,7 +767,7 @@ class MainActivity : AppCompatActivity() {
             TextView(this).apply {
                 this.text = text
                 setTextColor(Color.LTGRAY)
-                textSize = 15f
+                textSize = 14f
                 setPadding(dp(16), dp(12), dp(16), dp(12))
             }
         )
@@ -685,10 +776,10 @@ class MainActivity : AppCompatActivity() {
     private fun addTextCard(title: String, subtitle: String, onClick: () -> Unit) {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(dp(220), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                rightMargin = dp(12)
+            layoutParams = LinearLayout.LayoutParams(dp(180), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                rightMargin = dp(10)
             }
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             isFocusable = true
             isFocusableInTouchMode = true
             background = GradientDrawable().apply {
@@ -700,12 +791,12 @@ class MainActivity : AppCompatActivity() {
         box.addView(TextView(this).apply {
             text = title
             setTextColor(Color.WHITE)
-            textSize = 15f
+            textSize = 13f
         })
         box.addView(TextView(this).apply {
             text = subtitle
             setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 12f
+            textSize = 11f
         })
         contentContainer?.addView(box)
     }
