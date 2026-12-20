@@ -114,6 +114,7 @@ class MainActivity : AppCompatActivity() {
         rebuildDock()
         loadWeather()
         loadFootballMatches(openList = false)
+        refreshFlamengoApiNow()
         startFlamengoSmartPolling()
         loadTrending(reset = true)
     }
@@ -121,6 +122,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         loadFootballMatches(openList = activeTab == "football")
+        refreshFlamengoApiNow()
         startFlamengoSmartPolling()
     }
 
@@ -139,7 +141,7 @@ class MainActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
             scaleType = ImageView.ScaleType.CENTER_CROP
-            alpha = 0.55f
+            alpha = 0.45f
             isClickable = false
             isFocusable = false
         }
@@ -152,8 +154,8 @@ class MainActivity : AppCompatActivity() {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(
-                    Color.parseColor("#44090D16"),
-                    Color.parseColor("#66090D16"),
+                    Color.parseColor("#55090D16"),
+                    Color.parseColor("#6E090D16"),
                     Color.parseColor("#CC090D16")
                 )
             )
@@ -303,7 +305,7 @@ class MainActivity : AppCompatActivity() {
                 topMargin = dp(4)
                 bottomMargin = dp(4)
             }
-            visibility = View.GONE
+            visibility = View.VISIBLE
         }
 
         val homeLogo = ImageView(this).apply {
@@ -320,11 +322,13 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(8), 0, dp(8), 0)
         }
         val scoreTv = TextView(this).apply {
+            text = "Flamengo"
             textSize = 11f
             setTextColor(Color.WHITE)
             maxLines = 1
         }
         val metaTv = TextView(this).apply {
+            text = "Buscando na API-Football..."
             textSize = 9f
             setTextColor(Color.parseColor("#FCA5A5"))
             maxLines = 1
@@ -350,7 +354,20 @@ class MainActivity : AppCompatActivity() {
         if (!cachedLiveJson.isNullOrBlank()) {
             runCatching {
                 currentFlamengoLive = parseFlamengoLiveJson(cachedLiveJson)
-                renderFlamengoCard()
+            }
+        }
+        renderFlamengoCard()
+    }
+
+    private fun refreshFlamengoApiNow() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val dayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now))
+            val savedDay = prefs.getString("flamengo_api_day", "")
+            val countToday = if (savedDay == dayKey) prefs.getInt("flamengo_api_count", 0) else 0
+            val lastFetch = prefs.getLong("flamengo_api_last_fetch", 0L)
+            if (countToday < 95 && (now - lastFetch) >= 5 * 60 * 1000L) {
+                fetchFlamengoFromApi(dayKey, countToday, now)
             }
         }
     }
@@ -409,7 +426,6 @@ class MainActivity : AppCompatActivity() {
         withContext(Dispatchers.Main) {
             footballMatches.clear()
             footballMatches.addAll(list)
-            renderFlamengoCard()
             if (openList && activeTab == "football") {
                 renderFootballList()
             }
@@ -509,42 +525,42 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderFlamengoCard() {
         val card = flamengoCard ?: return
-        val flaJsonMatch = footballMatches.firstOrNull {
-            it.home.contains("Flamengo", true) || it.away.contains("Flamengo", true)
-        }
-        val live = currentFlamengoLive
+        val cachedFallback = prefs.getString("flamengo_live_cache", null)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { runCatching { parseFlamengoLiveJson(it) }.getOrNull() }
+        val live = currentFlamengoLive ?: cachedFallback
 
-        if (live == null && flaJsonMatch == null) {
-            card.visibility = View.GONE
+        card.visibility = View.VISIBLE
+        if (live == null) {
+            flamengoScoreText?.text = "Flamengo"
+            flamengoMetaText?.text = "API-Football"
+            flamengoHomeLogo?.visibility = View.GONE
+            flamengoAwayLogo?.visibility = View.GONE
             return
         }
 
-        val homeName = live?.homeName ?: flaJsonMatch?.home ?: "Flamengo"
-        val awayName = live?.awayName ?: flaJsonMatch?.away ?: ""
-        val homeLogoUrl = live?.homeLogo?.ifBlank { flaJsonMatch?.homeLogo ?: "" } ?: (flaJsonMatch?.homeLogo ?: "")
-        val awayLogoUrl = live?.awayLogo?.ifBlank { flaJsonMatch?.awayLogo ?: "" } ?: (flaJsonMatch?.awayLogo ?: "")
-        val channelText = flaJsonMatch?.channels?.firstOrNull() ?: "Canal a confirmar"
-
-        val scoreOrVs = if (live != null && (live.isLive || live.isFinished) && live.homeGoals != null && live.awayGoals != null) {
-            "$homeName ${live.homeGoals} x ${live.awayGoals} $awayName"
+        val scoreOrVs = if ((live.isLive || live.isFinished) && live.homeGoals != null && live.awayGoals != null) {
+            "${live.homeName} ${live.homeGoals} x ${live.awayGoals} ${live.awayName}"
         } else {
-            "$homeName vs $awayName"
+            "${live.homeName} vs ${live.awayName}"
         }
 
         val timeOrStatus = when {
-            live?.isLive == true -> "AO VIVO ${live.elapsed?.let { "${it}'" } ?: live.statusShort}"
-            live?.isFinished == true -> "ENCERRADO"
-            live?.timestampMs != null -> formatMillisBrasilia(live.timestampMs)
-            flaJsonMatch != null -> "${flaJsonMatch.date} ${flaJsonMatch.time}"
-            else -> ""
+            live.isLive -> "AO VIVO ${live.elapsed?.let { "${it}'" } ?: live.statusShort}"
+            live.isFinished -> "ENCERRADO"
+            live.timestampMs != null -> formatMillisBrasilia(live.timestampMs)
+            else -> "Agendado"
         }
 
-        flamengoScoreText?.text = scoreOrVs
-        flamengoMetaText?.text = listOfNotNull(timeOrStatus.ifBlank { null }, channelText).joinToString(" • ")
-        card.visibility = View.VISIBLE
+        val channelHint = footballMatches.firstOrNull {
+            it.home.contains("Flamengo", true) || it.away.contains("Flamengo", true)
+        }?.channels?.firstOrNull()
 
-        loadLogoInto(homeLogoUrl, flamengoHomeLogo)
-        loadLogoInto(awayLogoUrl, flamengoAwayLogo)
+        flamengoScoreText?.text = scoreOrVs
+        flamengoMetaText?.text = listOfNotNull(timeOrStatus, channelHint).joinToString(" • ")
+
+        loadLogoInto(live.homeLogo, flamengoHomeLogo)
+        loadLogoInto(live.awayLogo, flamengoAwayLogo)
     }
 
     private fun createChannelBadge(channel: String): TextView {
@@ -590,14 +606,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val ordered = footballMatches.sortedByDescending {
-            it.home.contains("Flamengo", true) || it.away.contains("Flamengo", true)
-        }
-
-        ordered.forEach { match ->
-            val isFla = match.home.contains("Flamengo", true) || match.away.contains("Flamengo", true)
-            val live = if (isFla) currentFlamengoLive else null
-
+        footballMatches.forEach { match ->
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(dp(220), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -608,8 +617,8 @@ class MainActivity : AppCompatActivity() {
                 isFocusableInTouchMode = true
                 background = GradientDrawable().apply {
                     cornerRadius = dp(14).toFloat()
-                    setColor(Color.parseColor(if (isFla) "#CC2A1018" else "#CC131C2B"))
-                    setStroke(dp(1), Color.parseColor(if (isFla) "#99EF4444" else "#44FFFFFF"))
+                    setColor(Color.parseColor("#CC131C2B"))
+                    setStroke(dp(1), Color.parseColor("#44FFFFFF"))
                 }
                 setOnFocusChangeListener { v, hasFocus ->
                     val s = if (hasFocus) 1.04f else 1.0f
@@ -631,22 +640,16 @@ class MainActivity : AppCompatActivity() {
                 scaleType = ImageView.ScaleType.FIT_CENTER
             }
 
-            val centerText = if (live != null && (live.isLive || live.isFinished) && live.homeGoals != null && live.awayGoals != null) {
-                "${live.homeGoals} x ${live.awayGoals}"
-            } else {
-                match.time
-            }
-
             val centerTv = TextView(this).apply {
-                text = centerText
+                text = match.time
                 setTextColor(Color.WHITE)
                 textSize = 12f
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
 
-            loadLogoInto(match.homeLogo.ifBlank { if (live?.homeName?.contains("Flamengo", true) == true) live.homeLogo else "" }, homeLogo)
-            loadLogoInto(match.awayLogo.ifBlank { if (live?.awayName?.contains("Flamengo", true) == true) live.awayLogo else "" }, awayLogo)
+            loadLogoInto(match.homeLogo, homeLogo)
+            loadLogoInto(match.awayLogo, awayLogo)
 
             teamsRow.addView(homeLogo)
             teamsRow.addView(centerTv)
@@ -663,8 +666,7 @@ class MainActivity : AppCompatActivity() {
             })
 
             card.addView(TextView(this).apply {
-                val statusExtra = if (live?.isLive == true) " • AO VIVO ${live.elapsed ?: ""}min" else ""
-                text = "${match.flag} ${match.league} • ${match.date}$statusExtra"
+                text = "${match.flag} ${match.league} • ${match.date}"
                 setTextColor(Color.parseColor("#CBD5E1"))
                 textSize = 10f
                 maxLines = 1
@@ -1292,6 +1294,7 @@ class MainActivity : AppCompatActivity() {
             addInfoCard("Sem indicações no momento. Verifique a internet ou a chave TMDB.")
             return
         }
+        val firstPosterUrl = items.firstOrNull()?.posterUrl.orEmpty()
         items.forEach { item ->
             val radiusPx = dp(14).toFloat()
             val card = FrameLayout(this).apply {
@@ -1323,6 +1326,9 @@ class MainActivity : AppCompatActivity() {
                 val cached = posterCache[item.posterUrl]
                 if (cached != null) {
                     posterView.setImageBitmap(cached)
+                    if (bgBlurView?.drawable == null && item.posterUrl == firstPosterUrl) {
+                        updateBlurredBackground(item.posterUrl)
+                    }
                 } else {
                     lifecycleScope.launch(Dispatchers.IO) {
                         try {
@@ -1334,7 +1340,12 @@ class MainActivity : AppCompatActivity() {
                                 val bmp = BitmapFactory.decodeStream(stream)
                                 if (bmp != null) {
                                     posterCache[item.posterUrl] = bmp
-                                    withContext(Dispatchers.Main) { posterView.setImageBitmap(bmp) }
+                                    withContext(Dispatchers.Main) {
+                                        posterView.setImageBitmap(bmp)
+                                        if (bgBlurView?.drawable == null && item.posterUrl == firstPosterUrl) {
+                                            updateBlurredBackground(item.posterUrl)
+                                        }
+                                    }
                                 }
                             }
                         } catch (_: Exception) {
