@@ -639,7 +639,7 @@ class MainActivity : AppCompatActivity() {
         items: List<MediaItem>,
         showLoadMore: Boolean = false,
         isDiscover: Boolean = true
-    ) { {
+   ) {
         val container = contentContainer ?: return
         container.removeAllViews()
         if (items.isEmpty()) {
