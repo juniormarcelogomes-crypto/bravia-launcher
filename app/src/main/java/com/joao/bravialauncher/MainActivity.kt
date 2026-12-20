@@ -639,7 +639,7 @@ class MainActivity : AppCompatActivity() {
         items: List<MediaItem>,
         showLoadMore: Boolean = false,
         isDiscover: Boolean = true
-   ) {
+    ) {
         val container = contentContainer ?: return
         container.removeAllViews()
         if (items.isEmpty()) {
@@ -759,102 +759,4 @@ class MainActivity : AppCompatActivity() {
                     setStroke(dp(1), Color.parseColor("#44FFFFFF"))
                 }
                 setOnFocusChangeListener { v, hasFocus ->
-                    v.background = GradientDrawable().apply {
-                        cornerRadius = radiusPx
-                        setColor(Color.parseColor(if (hasFocus) "#0F2942" else "#131A26"))
-                        setStroke(dp(if (hasFocus) 3 else 1), Color.parseColor(if (hasFocus) "#38BDF8" else "#44FFFFFF"))
-                    }
-                    val s = if (hasFocus) 1.05f else 1.0f
-                    v.animate().scaleX(s).scaleY(s).setDuration(120).start()
-                }
-                setOnClickListener {
-                    if (isLoadingMedia) return@setOnClickListener
-                    if (isDiscover) {
-                        discoverPage += 1
-                        loadDiscover(reset = false)
-                    } else {
-                        trendingPage += 1
-                        loadTrending(reset = false)
-                    }
-                }
-            moreCard.addView(TextView(this).apply {
-            text = "+"
-            setTextColor(Color.parseColor("#38BDF8"))
-            textSize = 26f
-            gravity = Gravity.CENTER
-        })
-        moreCard.addView(TextView(this).apply {
-            text = "Mais títulos"
-            setTextColor(Color.WHITE)
-            textSize = 12f
-            gravity = Gravity.CENTER
-        })
-        container.addView(moreCard)
-    }
-    }
-
-    private fun addInfoCard(text: String) {
-        contentContainer?.addView(
-            TextView(this).apply {
-                this.text = text
-                setTextColor(Color.LTGRAY)
-                textSize = 14f
-                setPadding(dp(16), dp(12), dp(16), dp(12))
-            }
-        )
-    }
-
-    private fun addTextCard(title: String, subtitle: String, onClick: () -> Unit) {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(dp(180), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                rightMargin = dp(10)
-            }
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            isFocusable = true
-            isFocusableInTouchMode = true
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(Color.parseColor("#18202C"))
-            }
-            setOnClickListener { onClick() }
-        }
-        box.addView(TextView(this).apply {
-            text = title
-            setTextColor(Color.WHITE)
-            textSize = 13f
-        })
-        box.addView(TextView(this).apply {
-            text = subtitle
-            setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 11f
-        })
-        contentContainer?.addView(box)
-    }
-
-    private fun loadWeather() {
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                val json = JSONObject(
-                    URL("https://api.open-meteo.com/v1/forecast?latitude=-5.06&longitude=-42.46&current_weather=true").readText()
-                )
-                val temp = json.getJSONObject("current_weather").optDouble("temperature", 37.0)
-                withContext(Dispatchers.Main) {
-                    weatherText?.text = "${temp.toInt()}°C • Altos, PI"
-                }
-            } catch (_: Exception) {
-                withContext(Dispatchers.Main) { weatherText?.text = "Altos, PI" }
-            }
-        }
-    }
-
-    private fun startActivitySafe(intent: Intent) {
-        try {
-            startActivity(intent)
-        } catch (_: Exception) {
-            Toast.makeText(this, "Ação indisponível neste aparelho.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-}
+                    v
