@@ -5,8 +5,13 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -15,6 +20,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -36,26 +42,17 @@ class MainActivity : AppCompatActivity() {
     private var contentContainer: LinearLayout? = null
     private var sectionTitle: TextView? = null
     private var weatherText: TextView? = null
+    private var topBar: LinearLayout? = null
     private var utilitiesBar: LinearLayout? = null
 
     private val prefs by lazy { getSharedPreferences("bravia_launcher_prefs", Context.MODE_PRIVATE) }
     private val recentPackages = mutableListOf<String>()
     private val posterCache = ConcurrentHashMap<String, Bitmap>()
 
-    private val paletteColors = listOf(
-        "#1D4ED8", // Azul TV
-        "#B91C1C", // Vermelho Cinema
-        "#6D28D9", // Roxo Ao Vivo
-        "#C2410C", // Laranja Downloads
-        "#0F766E", // Verde Mídia
-        "#334155"  // Ardósia Player
-    )
-
     private val defaultPinnedPackages = listOf(
-        "com.disney.disneyplus",
         "com.globo.globotv",
+        "com.disney.disneyplus",
         "com.claro.tvmais",
-        "acr.browser.lightning",
         "com.google.android.youtube.tv"
     )
 
@@ -63,96 +60,192 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        dockContainer = findViewById(R.id.dockContainer)
-        contentContainer = findViewById(R.id.contentContainer)
-        sectionTitle = findViewById(R.id.sectionTitle)
-        weatherText = findViewById(R.id.weatherText)
+        dockContainer = findViewById(resources.getIdentifier("dockContainer", "id", packageName))
+        contentContainer = findViewById(resources.getIdentifier("contentContainer", "id", packageName))
+        sectionTitle = findViewById(resources.getIdentifier("sectionTitle", "id", packageName))
+        weatherText = findViewById(resources.getIdentifier("weatherText", "id", packageName))
+        topBar = findViewById(resources.getIdentifier("topBar", "id", packageName))
 
-        setupTopUtilityBar()
         setupTopFilters()
+        setupTopUtilityBar()
         rebuildDock()
         loadWeather()
         loadTrending()
     }
 
     private fun setupTopFilters() {
-        findViewById<View?>(R.id.btnDiscover)?.setOnClickListener { loadDiscover() }
-        findViewById<View?>(R.id.btnTrending)?.setOnClickListener { loadTrending() }
+        val discoverId = resources.getIdentifier("btnDiscover", "id", packageName)
+        val trendingId = resources.getIdentifier("btnTrending", "id", packageName)
+
+        val btnDiscover = if (discoverId != 0) findViewById<Button?>(discoverId) else null
+        val btnTrending = if (trendingId != 0) findViewById<Button?>(trendingId) else null
+
+        fun stylePill(btn: Button?, active: Boolean) {
+            btn ?: return
+            btn.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(999).toFloat()
+                setColor(Color.parseColor(if (active) "#1E293B" else "#111827"))
+                setStroke(
+                    dp(if (active) 2 else 1),
+                    Color.parseColor(if (active) "#38BDF8" else "#33FFFFFF")
+                )
+            }
+            btn.setTextColor(Color.parseColor(if (active) "#FFFFFF" else "#CBD5E1"))
+        }
+
+        stylePill(btnTrending, true)
+        stylePill(btnDiscover, false)
+
+        btnDiscover?.setOnClickListener {
+            stylePill(btnDiscover, true)
+            stylePill(btnTrending, false)
+            loadDiscover()
+        }
+        btnTrending?.setOnClickListener {
+            stylePill(btnTrending, true)
+            stylePill(btnDiscover, false)
+            loadTrending()
+        }
     }
 
     private fun setupTopUtilityBar() {
-        val root = findViewById<ViewGroup>(android.R.id.content) ?: return
-        utilitiesBar?.let { root.removeView(it) }
+        val barParent = topBar ?: return
+        utilitiesBar?.let { (it.parent as? ViewGroup)?.removeView(it) }
 
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setPadding(dp(8), dp(5), dp(8), dp(5))
             background = GradientDrawable().apply {
                 cornerRadius = dp(999).toFloat()
                 setColor(Color.parseColor("#CC0F172A"))
                 setStroke(dp(1), Color.parseColor("#33FFFFFF"))
             }
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.END
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dp(20)
-                rightMargin = dp(122)
+                marginEnd = dp(18)
             }
         }
 
         val actions = listOf(
-            "⏱" to "Recentes",
-            "🧹" to "Limpar RAM",
-            "📶" to "Wi-Fi",
-            "⚙" to "Config",
-            "HDMI" to "Entradas HDMI"
+            "recent" to "Recentes",
+            "ram" to "Limpar RAM",
+            "wifi" to "Wi-Fi",
+            "config" to "Config",
+            "hdmi" to "HDMI"
         )
 
-        actions.forEachIndexed { idx, (glyph, desc) ->
-            val isHdmi = glyph == "HDMI"
-            val btn = TextView(this).apply {
-                text = glyph
-                contentDescription = desc
-                setTextColor(Color.WHITE)
-                textSize = if (isHdmi) 11f else 15f
-                gravity = Gravity.CENTER
+        actions.forEachIndexed { idx, (kind, label) ->
+            val isHdmi = kind == "hdmi"
+            val item = FrameLayout(this).apply {
+                contentDescription = label
                 isFocusable = true
                 isFocusableInTouchMode = true
-                layoutParams = LinearLayout.LayoutParams(if (isHdmi) dp(48) else dp(38), dp(34)).apply {
-                    if (idx < actions.lastIndex) rightMargin = dp(6)
+                layoutParams = LinearLayout.LayoutParams(
+                    if (isHdmi) dp(56) else dp(38),
+                    dp(34)
+                ).apply {
+                    if (idx < actions.lastIndex) marginEnd = dp(6)
                 }
                 background = GradientDrawable().apply {
                     cornerRadius = dp(12).toFloat()
                     setColor(Color.TRANSPARENT)
                 }
-                setOnFocusChangeListener { v, hasFocus ->
-                    v.background = GradientDrawable().apply {
-                        cornerRadius = dp(12).toFloat()
-                        setColor(if (hasFocus) Color.parseColor("#3338BDF8") else Color.TRANSPARENT)
-                        if (hasFocus) setStroke(dp(2), Color.parseColor("#38BDF8"))
-                    }
-                }
-                setOnClickListener {
-                    when (idx) {
-                        0 -> showRecentApps()
-                        1 -> {
-                            Toast.makeText(this@MainActivity, "RAM aliviada", Toast.LENGTH_SHORT).show()
-                            rebuildDock()
-                        }
-                        2 -> startActivitySafe(Intent(Settings.ACTION_WIFI_SETTINGS))
-                        3 -> startActivitySafe(Intent(Settings.ACTION_SETTINGS))
-                        4 -> showHdmiMenu()
-                    }
+            }
+
+            val iconView = ImageView(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                setImageDrawable(makeUtilityIcon(kind))
+            }
+            item.addView(iconView)
+
+            item.setOnFocusChangeListener { v, hasFocus ->
+                v.background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(if (hasFocus) Color.parseColor("#3338BDF8") else Color.TRANSPARENT)
+                    if (hasFocus) setStroke(dp(2), Color.parseColor("#38BDF8"))
                 }
             }
-            bar.addView(btn)
+            item.setOnClickListener {
+                when (kind) {
+                    "recent" -> showRecentApps()
+                    "ram" -> {
+                        Toast.makeText(this@MainActivity, "RAM aliviada", Toast.LENGTH_SHORT).show()
+                        rebuildDock()
+                    }
+                    "wifi" -> startActivitySafe(Intent(Settings.ACTION_WIFI_SETTINGS))
+                    "config" -> startActivitySafe(Intent(Settings.ACTION_SETTINGS))
+                    "hdmi" -> showHdmiMenu()
+                }
+            }
+            bar.addView(item)
+        }
+
+        val clockBoxId = resources.getIdentifier("clockBox", "id", packageName)
+        val clockIndex = if (clockBoxId != 0) {
+            val clockView = barParent.findViewById<View?>(clockBoxId)
+            if (clockView != null) barParent.indexOfChild(clockView) else barParent.childCount
+        } else {
+            barParent.childCount
         }
 
         utilitiesBar = bar
-        root.addView(bar)
+        barParent.addView(bar, clockIndex)
+    }
+
+    private fun makeUtilityIcon(kind: String): Drawable {
+        val w = if (kind == "hdmi") dp(56) else dp(38)
+        val h = dp(34)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = dp(2).toFloat()
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        when (kind) {
+            "recent" -> {
+                val r = dp(8).toFloat()
+                canvas.drawCircle(w / 2f, h / 2f, r, paint)
+                canvas.drawLine(w / 2f, h / 2f, w / 2f, h / 2f - r * 0.55f, paint)
+                canvas.drawLine(w / 2f, h / 2f, w / 2f + r * 0.45f, h / 2f, paint)
+            }
+            "ram" -> {
+                val rect = RectF(w / 2f - dp(8), h / 2f - dp(8), w / 2f + dp(8), h / 2f + dp(8))
+                canvas.drawRoundRect(rect, dp(3).toFloat(), dp(3).toFloat(), paint)
+                canvas.drawLine(w / 2f - dp(4), h / 2f, w / 2f + dp(4), h / 2f, paint)
+            }
+            "wifi" -> {
+                val cx = w / 2f
+                val cy = h / 2f + dp(5)
+                canvas.drawArc(RectF(cx - dp(10), cy - dp(14), cx + dp(10), cy + dp(6)), 215f, 110f, false, paint)
+                canvas.drawArc(RectF(cx - dp(6), cy - dp(9), cx + dp(6), cy + dp(3)), 215f, 110f, false, paint)
+                paint.style = Paint.Style.FILL
+                canvas.drawCircle(cx, cy, dp(2).toFloat(), paint)
+            }
+            "config" -> {
+                canvas.drawCircle(w / 2f, h / 2f, dp(7).toFloat(), paint)
+                canvas.drawCircle(w / 2f, h / 2f, dp(2.5f).toFloat(), paint)
+            }
+            "hdmi" -> {
+                val rect = RectF(dp(8).toFloat(), dp(9).toFloat(), (w - dp(8)).toFloat(), (h - dp(9)).toFloat())
+                canvas.drawRoundRect(rect, dp(4).toFloat(), dp(4).toFloat(), paint)
+                paint.style = Paint.Style.FILL
+                paint.textSize = dp(9).toFloat()
+                paint.textAlign = Paint.Align.CENTER
+                canvas.drawText("HDMI", w / 2f, h / 2f + dp(3), paint)
+            }
+        }
+        return BitmapDrawable(resources, bmp)
     }
 
     private fun getPinnedPackages(): MutableList<String> {
@@ -190,17 +283,23 @@ class MainActivity : AppCompatActivity() {
         val pinned = getPinnedPackages()
         val launchableMap = getLaunchableApps().associateBy { it.activityInfo.packageName }
 
-        pinned.forEachIndexed { index, pkg ->
-            val resolveInfo = launchableMap[pkg] ?: return@forEachIndexed
+        pinned.forEach { pkg ->
+            val resolveInfo = launchableMap[pkg] ?: return@forEach
             val label = resolveInfo.loadLabel(pm).toString()
-            val colorHex = paletteColors[index % paletteColors.size]
+            val bannerOrIcon = try {
+                resolveInfo.activityInfo.loadBanner(pm)
+                    ?: resolveInfo.applicationInfo.loadBanner(pm)
+                    ?: resolveInfo.loadIcon(pm)
+            } catch (_: Exception) {
+                resolveInfo.loadIcon(pm)
+            }
 
             container.addView(
-                createGenericTile(
+                createAppTile(
                     label = label,
-                    glyph = label.take(2).uppercase(),
-                    bgColorHex = colorHex,
-                    widthDp = 166,
+                    drawable = bannerOrIcon,
+                    glyph = null,
+                    widthDp = 176,
                     heightDp = 104,
                     onClick = { launchPackage(pkg) },
                     onLongClick = {
@@ -219,11 +318,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         container.addView(
-            createGenericTile(
+            createAppTile(
                 label = "Adicionar",
+                drawable = null,
                 glyph = "+",
-                bgColorHex = "#162032",
-                widthDp = 128,
+                widthDp = 124,
                 heightDp = 104,
                 onClick = { showAddAppDialog() },
                 onLongClick = null
@@ -231,10 +330,10 @@ class MainActivity : AppCompatActivity() {
         )
 
         container.addView(
-            createGenericTile(
+            createAppTile(
                 label = "Todos os apps",
+                drawable = null,
                 glyph = "≡",
-                bgColorHex = "#162032",
                 widthDp = 148,
                 heightDp = 104,
                 onClick = { showAllAppsDialog() },
@@ -243,10 +342,10 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun createGenericTile(
+    private fun createAppTile(
         label: String,
-        glyph: String,
-        bgColorHex: String,
+        drawable: Drawable?,
+        glyph: String?,
         widthDp: Int,
         heightDp: Int,
         onClick: () -> Unit,
@@ -267,43 +366,75 @@ class MainActivity : AppCompatActivity() {
             }
             background = GradientDrawable().apply {
                 cornerRadius = radiusPx
-                setColor(Color.parseColor(bgColorHex))
-                setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+                setColor(Color.parseColor("#131A26"))
             }
             foreground = makeBorderDrawable(focused = false, radiusPx = radiusPx)
         }
 
-        tile.addView(
-            TextView(this).apply {
-                text = glyph
-                setTextColor(Color.WHITE)
-                textSize = if (glyph == "+" || glyph == "≡") 32f else 28f
-                gravity = Gravity.CENTER
+        if (drawable != null) {
+            val isWideBanner = drawable.intrinsicWidth > drawable.intrinsicHeight * 1.25f
+            val img = ImageView(this).apply {
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
                 ).apply {
-                    bottomMargin = dp(10)
+                    if (!isWideBanner) {
+                        val pad = dp(12)
+                        setMargins(pad, pad, pad, dp(22))
+                    }
                 }
+                scaleType = if (isWideBanner) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+                setImageDrawable(drawable)
             }
-        )
+            tile.addView(img)
 
-        tile.addView(
-            TextView(this).apply {
-                text = label
-                setTextColor(Color.WHITE)
-                textSize = 12f
-                maxLines = 1
-                gravity = Gravity.CENTER
-                setPadding(dp(8), dp(4), dp(8), dp(4))
-                setBackgroundColor(Color.parseColor("#55000000"))
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.BOTTOM
-                )
-            }
-        )
+            tile.addView(
+                TextView(this).apply {
+                    text = label
+                    setTextColor(Color.WHITE)
+                    textSize = 11f
+                    maxLines = 1
+                    gravity = Gravity.CENTER
+                    setPadding(dp(8), dp(3), dp(8), dp(3))
+                    setBackgroundColor(Color.parseColor("#B8090D16"))
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        Gravity.BOTTOM
+                    )
+                }
+            )
+        } else {
+            tile.addView(
+                TextView(this).apply {
+                    text = glyph ?: ""
+                    setTextColor(Color.WHITE)
+                    textSize = 30f
+                    gravity = Gravity.CENTER
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    ).apply {
+                        bottomMargin = dp(12)
+                    }
+                }
+            )
+            tile.addView(
+                TextView(this).apply {
+                    text = label
+                    setTextColor(Color.CBD5E1.let { Color.parseColor("#CBD5E1") })
+                    textSize = 11f
+                    maxLines = 1
+                    gravity = Gravity.CENTER
+                    setPadding(dp(6), dp(2), dp(6), dp(4))
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        Gravity.BOTTOM
+                    )
+                }
+            )
+        }
 
         tile.setOnFocusChangeListener { v, hasFocus ->
             (v as FrameLayout).foreground = makeBorderDrawable(focused = hasFocus, radiusPx = radiusPx)
@@ -322,7 +453,7 @@ class MainActivity : AppCompatActivity() {
             setColor(Color.TRANSPARENT)
             setStroke(
                 if (focused) dp(4) else dp(1),
-                if (focused) Color.parseColor("#38BDF8") else Color.parseColor("#22FFFFFF")
+                if (focused) Color.parseColor("#38BDF8") else Color.parseColor("#33FFFFFF")
             )
         }
     }
