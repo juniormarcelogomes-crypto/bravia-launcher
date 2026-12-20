@@ -3,132 +3,118 @@ package com.joao.bravialauncher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.net.HttpURLConnection
 import java.net.URL
 
 data class MediaItem(
-    val id: Int,
+    val id: String,
     val title: String,
-    val mediaType: String,
     val genre: String,
-    val providerName: String,
-    val isBrazilianAudioLikely: Boolean,
     val rating: String,
-    val posterUrl: String = ""
+    val posterUrl: String,
+    val mediaType: String
 )
 
 object TmdbClient {
-    var apiKey: String = "88ab10d8327906f1ddb4f57507786128"
+
+    // Substitua pela sua chave v3 do TMDB se não estiver usando outra fonte
+    private const val API_KEY = ""
 
     private val genreMap = mapOf(
         28 to "Ação", 12 to "Aventura", 16 to "Animação", 35 to "Comédia",
-        80 to "Crime", 99 to "Documentário", 18 to "Drama", 14 to "Fantasia",
-        27 to "Terror", 10749 to "Romance", 878 to "Ficção Científica", 53 to "Suspense"
+        80 to "Crime", 99 to "Documentário", 18 to "Drama", 10751 to "Família",
+        14 to "Fantasia", 36 to "História", 27 to "Terror", 10402 to "Música",
+        9648 to "Mistério", 10749 to "Romance", 878 to "Ficção", 10770 to "TV",
+        53 to "Suspense", 10752 to "Guerra", 37 to "Faroeste"
     )
 
-    suspend fun fetchTrending(): List<MediaItem> = withContext(Dispatchers.IO) {
-        if (apiKey == "SUA_CHAVE_TMDB_AQUI" || apiKey.isBlank()) return@withContext emptyList()
-        try {
-            val url = "https://api.themoviedb.org/3/trending/all/week?language=pt-BR&api_key=$apiKey"
-            val arr = JSONObject(readUrlWithTimeout(url)).getJSONArray("results")
-            val list = mutableListOf<MediaItem>()
+    suspend fun fetchTrending(page: Int = 1): List<MediaItem> =
+        fetchList(
+            url = "https://api.themoviedb.org/3/trending/all/day?api_key=$API_KEY&language=pt-BR&page=${page.coerceAtLeast(1)}",
+            defaultMediaType = "movie"
+        )
 
-            for (i in 0 until minOf(arr.length(), 10)) {
-                val obj = arr.getJSONObject(i)
-                val type = obj.optString("media_type", "movie")
-                if (type != "movie" && type != "tv") continue
-                val id = obj.getInt("id")
-                val title = if (type == "movie") obj.optString("title") else obj.optString("name")
-                val lang = obj.optString("original_language", "")
-                val gIds = obj.optJSONArray("genre_ids")
-                val genreName = if (gIds != null && gIds.length() > 0) {
-                    genreMap[gIds.getInt(0)] ?: "Filme/Série"
-                } else "Destaque"
-                val rating = String.format("%.1f", obj.optDouble("vote_average", 0.0))
-                val posterPath = obj.optString("poster_path", "")
-                val posterUrl = if (posterPath.isNotEmpty() && posterPath != "null") {
-                    "https://image.tmdb.org/t/p/w342$posterPath"
-                } else ""
+    suspend fun fetchDiscover(page: Int = 1): List<MediaItem> =
+        fetchList(
+            url = "https://api.themoviedb.org/3/discover/movie?api_key=$API_KEY&language=pt-BR&sort_by=popularity.desc&page=${page.coerceAtLeast(1)}",
+            defaultMediaType = "movie"
+        )
 
-                list.add(
-                    MediaItem(
-                        id = id,
-                        title = title,
-                        mediaType = type,
-                        genre = genreName,
-                        providerName = "",
-                        isBrazilianAudioLikely = (lang == "pt"),
-                        rating = rating,
-                        posterUrl = posterUrl
-                    )
-                )
-            }
-            list
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
-
-    suspend fun fetchDiscover(providerFilterId: String? = null): List<MediaItem> =
+    suspend fun fetchTrailerYouTubeKey(mediaType: String, id: String): Pair<String?, String?> =
         withContext(Dispatchers.IO) {
-            if (apiKey == "SUA_CHAVE_TMDB_AQUI" || apiKey.isBlank()) return@withContext emptyList()
+            if (API_KEY.isBlank()) return@withContext null to null
             try {
-                val providers = providerFilterId ?: "8|119|307"
-                val url =
-                    "https://api.themoviedb.org/3/discover/movie?language=pt-BR&watch_region=BR&with_watch_monetization_types=flatrate&with_watch_providers=$providers&sort_by=vote_average.desc&vote_count.gte=200&api_key=$apiKey"
-                val arr = JSONObject(readUrlWithTimeout(url)).getJSONArray("results")
-                val list = mutableListOf<MediaItem>()
-                for (i in 0 until minOf(arr.length(), 10)) {
-                    val obj = arr.getJSONObject(i)
-                    val id = obj.getInt("id")
-                    val title = obj.optString("title")
-                    val gIds = obj.optJSONArray("genre_ids")
-                    val genreName = if (gIds != null && gIds.length() > 0) {
-                        genreMap[gIds.getInt(0)] ?: "Indicação"
-                    } else "Indicação"
-                    val rating = String.format("%.1f", obj.optDouble("vote_average", 0.0))
-                    val posterPath = obj.optString("poster_path", "")
-                    val posterUrl = if (posterPath.isNotEmpty() && posterPath != "null") {
-                        "https://image.tmdb.org/t/p/w342$posterPath"
-                    } else ""
-                    list.add(MediaItem(id, title, "movie", genreName, "Streaming BR", true, rating, posterUrl))
+                val safeType = if (mediaType == "tv") "tv" else "movie"
+                val json = getJson(
+                    "https://api.themoviedb.org/3/$safeType/$id/videos?api_key=$API_KEY&language=pt-BR"
+                ) ?: return@withContext null to null
+                val results = json.optJSONArray("results") ?: return@withContext null to null
+                for (i in 0 until results.length()) {
+                    val obj = results.optJSONObject(i) ?: continue
+                    if (obj.optString("site") == "YouTube") {
+                        val key = obj.optString("key")
+                        if (key.isNotBlank()) return@withContext key to obj.optString("name")
+                    }
                 }
-                list
+                null to null
+            } catch (_: Exception) {
+                null to null
+            }
+        }
+
+    private suspend fun fetchList(url: String, defaultMediaType: String): List<MediaItem> =
+        withContext(Dispatchers.IO) {
+            if (API_KEY.isBlank()) return@withContext emptyList()
+            try {
+                val root = getJson(url) ?: return@withContext emptyList()
+                val results = root.optJSONArray("results") ?: return@withContext emptyList()
+                val out = mutableListOf<MediaItem>()
+                for (i in 0 until results.length()) {
+                    val obj = results.optJSONObject(i) ?: continue
+                    val id = obj.optInt("id", -1)
+                    if (id == -1) continue
+                    val title = obj.optString("title").ifBlank {
+                        obj.optString("name").ifBlank { "Sem título" }
+                    }
+                    val posterPath = obj.optString("poster_path")
+                    val posterUrl = if (posterPath.isNotBlank()) {
+                        "https://image.tmdb.org/t/p/w342$posterPath"
+                    } else {
+                        ""
+                    }
+                    val genreIds = obj.optJSONArray("genre_ids")
+                    val firstGenreId = genreIds?.optInt(0, -1) ?: -1
+                    val genre = genreMap[firstGenreId] ?: "Título"
+                    val rating = String.format("%.1f", obj.optDouble("vote_average", 0.0))
+                    val mediaType = obj.optString("media_type").ifBlank { defaultMediaType }
+
+                    out.add(
+                        MediaItem(
+                            id = "${mediaType}_$id",
+                            title = title,
+                            genre = genre,
+                            rating = rating,
+                            posterUrl = posterUrl,
+                            mediaType = mediaType
+                        )
+                    )
+                }
+                out
             } catch (_: Exception) {
                 emptyList()
             }
         }
 
-    suspend fun fetchTrailerYouTubeKey(type: String, id: Int): Pair<String?, Boolean> =
-        withContext(Dispatchers.IO) {
-            try {
-                val urlPt = "https://api.themoviedb.org/3/$type/$id/videos?language=pt-BR&api_key=$apiKey"
-                val keyPt = extractTrailerKey(JSONObject(readUrlWithTimeout(urlPt)))
-                if (keyPt != null) return@withContext Pair(keyPt, true)
-
-                val urlEn = "https://api.themoviedb.org/3/$type/$id/videos?language=en-US&api_key=$apiKey"
-                val keyEn = extractTrailerKey(JSONObject(readUrlWithTimeout(urlEn)))
-                Pair(keyEn, false)
-            } catch (_: Exception) {
-                Pair(null, false)
-            }
-        }
-
-    private fun extractTrailerKey(json: JSONObject): String? {
-        val arr = json.optJSONArray("results") ?: return null
-        for (i in 0 until arr.length()) {
-            val v = arr.getJSONObject(i)
-            if (v.optString("site") == "YouTube" && v.optString("type") == "Trailer") {
-                return v.optString("key")
-            }
-        }
-        return null
-    }
-
-    private fun readUrlWithTimeout(urlStr: String): String {
-        val conn = (URL(urlStr).openConnection() as java.net.HttpURLConnection).apply {
+    private fun getJson(urlString: String): JSONObject? {
+        val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             connectTimeout = 7000
             readTimeout = 7000
         }
-        conn.inputStream.bufferedReader().use { return it.readText() }
+        return try {
+            if (conn.responseCode !in 200..299) return null
+            conn.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+        } finally {
+            conn.disconnect()
+        }
     }
 }
