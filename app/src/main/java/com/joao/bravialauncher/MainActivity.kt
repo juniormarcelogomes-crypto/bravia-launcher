@@ -602,11 +602,7 @@ class MainActivity : AppCompatActivity() {
             discoverItems.clear()
         }
         lifecycleScope.launch {
-            val fetched = try {
-                TmdbClient.fetchDiscover(discoverPage)
-            } catch (_: NoSuchMethodError) {
-                TmdbClient.fetchDiscover()
-            }
+            val fetched = TmdbClient.fetchDiscover(discoverPage)
             val existingIds = discoverItems.map { it.id }.toSet()
             discoverItems.addAll(fetched.filter { it.id !in existingIds })
             renderMediaList(discoverItems, showLoadMore = true)
