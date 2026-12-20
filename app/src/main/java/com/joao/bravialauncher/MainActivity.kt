@@ -374,7 +374,7 @@ class MainActivity : AppCompatActivity() {
         if (drawable != null) {
             val w = drawable.intrinsicWidth
             val h = drawable.intrinsicHeight
-            val isWideBanner = w > 0 && h > 0 && (w * 4) > (h * 5)
+            val isWideBanner = w > 0 && h > 0 && w > h
             val img = ImageView(this).apply {
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
