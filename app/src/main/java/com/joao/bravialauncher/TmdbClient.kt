@@ -17,7 +17,7 @@ data class MediaItem(
 
 object TmdbClient {
 
-    private const val API_KEY = "SUA_CHAVE_TMDB_AQUI"
+    private const val API_KEY = "88ab10d8327906f1ddb4f57507786128"
 
     private val genreMap = mapOf(
         28 to "Ação", 12 to "Aventura", 16 to "Animação", 35 to "Comédia",
