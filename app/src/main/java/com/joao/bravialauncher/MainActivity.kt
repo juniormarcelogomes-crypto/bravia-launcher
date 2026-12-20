@@ -288,7 +288,7 @@ class MainActivity : AppCompatActivity() {
             val label = resolveInfo.loadLabel(pm).toString()
             val bannerOrIcon = try {
                 resolveInfo.activityInfo.loadBanner(pm)
-                    ?: resolveInfo.applicationInfo.loadBanner(pm)
+                    ?: resolveInfo.activityInfo.applicationInfo.loadBanner(pm)
                     ?: resolveInfo.loadIcon(pm)
             } catch (_: Exception) {
                 resolveInfo.loadIcon(pm)
@@ -372,7 +372,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (drawable != null) {
-            val isWideBanner = drawable.intrinsicWidth > drawable.intrinsicHeight * 1.25f
+            val isWideBanner = drawable.intrinsicWidth > (drawable.intrinsicHeight * 1.25f).toInt()
             val img = ImageView(this).apply {
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
@@ -422,7 +422,7 @@ class MainActivity : AppCompatActivity() {
             tile.addView(
                 TextView(this).apply {
                     text = label
-                    setTextColor(Color.CBD5E1.let { Color.parseColor("#CBD5E1") })
+                    setTextColor(Color.parseColor("#CBD5E1"))
                     textSize = 11f
                     maxLines = 1
                     gravity = Gravity.CENTER
