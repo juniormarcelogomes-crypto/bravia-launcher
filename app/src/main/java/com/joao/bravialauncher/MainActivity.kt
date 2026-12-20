@@ -234,7 +234,7 @@ class MainActivity : AppCompatActivity() {
             }
             "config" -> {
                 canvas.drawCircle(w / 2f, h / 2f, dp(7).toFloat(), paint)
-                canvas.drawCircle(w / 2f, h / 2f, dp(2.5f).toFloat(), paint)
+                canvas.drawCircle(w / 2f, h / 2f, dp(3).toFloat(), paint)
             }
             "hdmi" -> {
                 val rect = RectF(dp(8).toFloat(), dp(9).toFloat(), (w - dp(8)).toFloat(), (h - dp(9)).toFloat())
