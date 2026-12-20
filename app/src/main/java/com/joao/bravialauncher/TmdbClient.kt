@@ -16,8 +16,7 @@ data class MediaItem(
 )
 
 object TmdbClient {
-    // Substitua pela sua chave gratuita v3 do TMDB (themoviedb.org)
-    var apiKey: String = "SUA_CHAVE_TMDB_AQUI"
+    var apiKey: String = "88ab10d8327906f1ddb4f57507786128"
 
     private val genreMap = mapOf(
         28 to "Ação", 12 to "Aventura", 16 to "Animação", 35 to "Comédia",
