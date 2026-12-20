@@ -778,19 +778,19 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             moreCard.addView(TextView(this).apply {
-                text = "+"
-                setTextColor(Color.parseColor("#38BDF8"))
-                textSize = 26f
-                gravity = Gravity.CENTER
-            })
-            moreCard.addView(TextView(this).apply {
-                text = "Mais títulos"
-                setTextColor(Color.WHITE)
-                textSize = 11f
-                gravity = Gravity.CENTER
-            })
-            container.addView(moreCard)
-        }
+            text = "+"
+            setTextColor(Color.parseColor("#38BDF8"))
+            textSize = 26f
+            gravity = Gravity.CENTER
+        })
+        moreCard.addView(TextView(this).apply {
+            text = "Mais títulos"
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            gravity = Gravity.CENTER
+        })
+        container.addView(moreCard)
+    }
     }
 
     private fun addInfoCard(text: String) {
