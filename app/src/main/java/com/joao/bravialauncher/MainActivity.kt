@@ -10,13 +10,10 @@ import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.RenderEffect
-import android.graphics.Shader
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.TextUtils
@@ -61,7 +58,7 @@ class MainActivity : AppCompatActivity() {
     private var btnFootball: Button? = null
 
     private var bgBlurView: ImageView? = null
-    private var bgScrimView: View? = null
+    private var bgOverlayView: View? = null
     private var flamengoCard: LinearLayout? = null
     private var flamengoHomeLogo: ImageView? = null
     private var flamengoAwayLogo: ImageView? = null
@@ -113,6 +110,7 @@ class MainActivity : AppCompatActivity() {
         setupTopUtilityBar()
         setupFlamengoCard()
         rebuildDock()
+        restoreForegroundLayers()
         loadWeather()
         loadFootballMatches(openList = false)
         startFlamengoSmartPolling()
@@ -121,7 +119,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        ensureBackgroundBehindContent()
         loadFootballMatches(openList = activeTab == "football")
         startFlamengoSmartPolling()
     }
@@ -132,88 +129,63 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupBlurredBackground() {
-        val contentRoot = findViewById<ViewGroup>(android.R.id.content)
-        val root = contentRoot.getChildAt(0) as? ViewGroup ?: return
+        val root = findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as? ViewGroup ?: return
         if (bgBlurView != null) return
 
         val img = ImageView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
             )
             scaleType = ImageView.ScaleType.CENTER_CROP
-            alpha = 0.42f
-            translationZ = -20f
+            alpha = 0.22f
+            translationZ = -12f
+            elevation = 0f
             isClickable = false
             isFocusable = false
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            img.setRenderEffect(
-                RenderEffect.createBlurEffect(26f, 26f, Shader.TileMode.CLAMP)
-            )
-        }
 
-        val scrim = View(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
+        val overlay = View(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
             )
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(
-                    Color.parseColor("#B8070B14"),
-                    Color.parseColor("#88070B14"),
-                    Color.parseColor("#E6070B14")
+                    Color.parseColor("#C8090D16"),
+                    Color.parseColor("#D9090D16"),
+                    Color.parseColor("#F5090D16")
                 )
             )
-            translationZ = -19f
+            translationZ = -11f
+            elevation = 0f
             isClickable = false
             isFocusable = false
         }
 
         bgBlurView = img
-        bgScrimView = scrim
+        bgOverlayView = overlay
+        root.addView(overlay, 0)
         root.addView(img, 0)
-        root.addView(scrim, 1)
-        ensureBackgroundBehindContent()
     }
 
-    private fun ensureBackgroundBehindContent() {
+    private fun restoreForegroundLayers() {
         val root = findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as? ViewGroup ?: return
-        bgBlurView?.let {
-            if (it.parent === root && root.indexOfChild(it) != 0) {
-                root.removeView(it)
-                root.addView(it, 0)
+        root.post {
+            listOf(topBar, flamengoCard, contentContainer, dockContainer, utilitiesBar).forEach { v ->
+                v?.visibility = View.VISIBLE
+                v?.translationZ = 4f
+                v?.bringToFront()
             }
-            it.translationZ = -20f
-        }
-        bgScrimView?.let {
-            if (it.parent === root && root.indexOfChild(it) != 1) {
-                root.removeView(it)
-                root.addView(it, 1)
-            }
-            it.translationZ = -19f
-        }
-        listOfNotNull(topBar, contentContainer, dockContainer, flamengoCard).forEach { v ->
-            v.translationZ = 2f
         }
     }
 
     private fun updateBlurredBackground(posterUrl: String) {
         val view = bgBlurView ?: return
         val bmp = posterCache[posterUrl] ?: return
-        // Sem createScaledBitmap minúsculo: mantém resolução original e usa RenderEffect na GPU
-        view.setImageBitmap(bmp)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            view.alpha = 0.48f
-            view.setRenderEffect(
-                RenderEffect.createBlurEffect(28f, 28f, Shader.TileMode.CLAMP)
-            )
-        } else {
-            // Fallback em Android antigo sem virar mosaico pixelado
-            view.alpha = 0.22f
-        }
-        ensureBackgroundBehindContent()
+        val scaled = Bitmap.createScaledBitmap(bmp, 640, 360, true)
+        view.setImageBitmap(scaled)
     }
 
     private fun setupTopFilters() {
@@ -244,7 +216,11 @@ class MainActivity : AppCompatActivity() {
                         marginStart = dp(6)
                     }
                 }
-                val idx = if (anchor != null) (parent.indexOfChild(anchor) + 1).coerceAtMost(parent.childCount) else parent.childCount
+                val idx = if (anchor != null) {
+                    (parent.indexOfChild(anchor) + 1).coerceAtMost(parent.childCount)
+                } else {
+                    parent.childCount
+                }
                 parent.addView(created, idx)
                 btnFootball = created
             }
@@ -316,7 +292,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(10), dp(6), dp(10), dp(6))
             background = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#CC1A0B12"))
+                setColor(Color.parseColor("#E61A0B12"))
                 setStroke(dp(1), Color.parseColor("#66EF4444"))
             }
             layoutParams = LinearLayout.LayoutParams(
@@ -326,7 +302,6 @@ class MainActivity : AppCompatActivity() {
                 topMargin = dp(4)
             }
             visibility = View.GONE
-            translationZ = 2f
         }
 
         val topRow = LinearLayout(this).apply {
