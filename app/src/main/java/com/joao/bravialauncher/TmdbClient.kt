@@ -43,16 +43,41 @@ object TmdbClient {
         withContext(Dispatchers.IO) {
             if (API_KEY.isBlank()) return@withContext null to null
             try {
+                val cleanId = id.substringAfterLast("_").filter { it.isDigit() }
+                if (cleanId.isBlank()) return@withContext null to null
+
                 val safeType = if (mediaType == "tv") "tv" else "movie"
-                val json = getJson(
-                    "https://api.themoviedb.org/3/$safeType/$id/videos?api_key=$API_KEY&language=pt-BR"
-                ) ?: return@withContext null to null
-                val results = json.optJSONArray("results") ?: return@withContext null to null
-                for (i in 0 until results.length()) {
-                    val obj = results.optJSONObject(i) ?: continue
-                    if (obj.optString("site") == "YouTube") {
+                val endpoints = listOf(
+                    "https://api.themoviedb.org/3/$safeType/$cleanId/videos?api_key=$API_KEY&language=pt-BR",
+                    "https://api.themoviedb.org/3/$safeType/$cleanId/videos?api_key=$API_KEY"
+                )
+
+                for (endpoint in endpoints) {
+                    val json = getJson(endpoint) ?: continue
+                    val results = json.optJSONArray("results") ?: continue
+
+                    var fallbackKey: String? = null
+                    var fallbackName: String? = null
+
+                    for (i in 0 until results.length()) {
+                        val obj = results.optJSONObject(i) ?: continue
+                        val site = obj.optString("site")
                         val key = obj.optString("key")
-                        if (key.isNotBlank()) return@withContext key to obj.optString("name")
+                        if (!site.equals("YouTube", ignoreCase = true) || key.isBlank()) continue
+
+                        val name = obj.optString("name")
+                        val type = obj.optString("type")
+                        if (type.equals("Trailer", ignoreCase = true)) {
+                            return@withContext key to name
+                        }
+                        if (fallbackKey == null) {
+                            fallbackKey = key
+                            fallbackName = name
+                        }
+                    }
+
+                    if (fallbackKey != null) {
+                        return@withContext fallbackKey to fallbackName
                     }
                 }
                 null to null
