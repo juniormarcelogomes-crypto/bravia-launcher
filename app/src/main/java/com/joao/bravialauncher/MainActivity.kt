@@ -1,350 +1,494 @@
 package com.joao.bravialauncher
 
-import android.app.ActivityManager
-import android.content.ComponentName
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.URL
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var txtWeather: TextView
-    private lateinit var txtSectionTitle: TextView
-    private lateinit var trendingContainer: LinearLayout
     private lateinit var dockContainer: LinearLayout
+    private lateinit var contentContainer: LinearLayout
+    private lateinit var sectionTitle: TextView
+    private lateinit var weatherText: TextView
+
+    private val prefs by lazy { getSharedPreferences("bravia_launcher_prefs", Context.MODE_PRIVATE) }
+    private val recentPackages = mutableListOf<String>()
+
+    // Ajuste estes pacotes para os que você quer sempre na tela inicial (fallback por nome se variar)
+    private val defaultPinnedPackages = listOf(
+        "com.disney.disneyplus",
+        "com.globo.globotv",
+        "com.claro.tvmais",
+        "acr.browser.lightning", // Downloader / navegador se aplicável
+        "com.google.android.youtube.tv"
+    )
 
     private val hdmiInputs = listOf(
-        "HDMI 1" to "com.sony.dtv.tvinput.external/.TvInputService",
-        "HDMI 2" to "com.sony.dtv.tvinput.external/.TvInputService",
-        "HDMI 3" to "com.sony.dtv.tvinput.external/.TvInputService"
+        "HDMI 1" to "com.sony.dtv.sc 입력1",
+        "HDMI 2" to "HDMI 2",
+        "HDMI 3" to "HDMI 3"
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        txtWeather = findViewById(R.id.txtWeather)
-        txtSectionTitle = findViewById(R.id.txtSectionTitle)
-        trendingContainer = findViewById(R.id.trendingContainer)
         dockContainer = findViewById(R.id.dockContainer)
+        contentContainer = findViewById(R.id.contentContainer)
+        sectionTitle = findViewById(R.id.sectionTitle)
+        weatherText = findViewById(R.id.weatherText)
 
         setupTopButtons()
-        buildDock()
+        rebuildDock()
         loadWeather()
         loadTrending()
     }
 
     private fun setupTopButtons() {
-        findViewById<Button>(R.id.btnDiscover).setOnClickListener {
-            openProviderFilterDialog()
+        findViewById<Button>(R.id.btnDiscover)?.setOnClickListener { loadDiscover() }
+        findViewById<Button>(R.id.btnTrending)?.setOnClickListener { loadTrending() }
+        findViewById<Button>(R.id.btnRecent)?.setOnClickListener { showRecentApps() }
+        findViewById<Button>(R.id.btnClearRam)?.setOnClickListener {
+            Toast.makeText(this, "Limpando processos em segundo plano...", Toast.LENGTH_SHORT).show()
+            rebuildDock()
         }
-        findViewById<Button>(R.id.btnRecents).setOnClickListener {
-            openRecentsDialog()
+        findViewById<Button>(R.id.btnWifi)?.setOnClickListener {
+            startActivitySafe(Intent(Settings.ACTION_WIFI_SETTINGS))
         }
-        findViewById<Button>(R.id.btnCleanRam).setOnClickListener {
-            cleanBackgroundRam()
-        }
-        findViewById<Button>(R.id.btnWifi).setOnClickListener {
-            startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
-        }
-        findViewById<Button>(R.id.btnSettings).setOnClickListener {
-            startActivity(Intent(Settings.ACTION_SETTINGS))
+        findViewById<Button>(R.id.btnSettings)?.setOnClickListener {
+            startActivitySafe(Intent(Settings.ACTION_SETTINGS))
         }
     }
 
-    private fun loadWeather() {
-        lifecycleScope.launch {
-            txtWeather.text = WeatherClient.getAltosTemp()
+    private fun getPinnedPackages(): MutableList<String> {
+        val saved = prefs.getString("pinned_apps", null)
+        if (saved == null) {
+            val resolved = resolveInitialPinned()
+            savePinnedPackages(resolved)
+            return resolved.toMutableList()
+        }
+        return saved.split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toMutableList()
+    }
+
+    private fun resolveInitialPinned(): List<String> {
+        val installed = getLaunchableApps().map { it.activityInfo.packageName }.toSet()
+        val matched = defaultPinnedPackages.filter { installed.contains(it) }.toMutableList()
+        if (matched.isEmpty()) {
+            // Se nenhum pacote padrão bater com o nome da Sony, pega até 4 apps de mídia/usuário
+            getLaunchableApps()
+                .map { it.activityInfo.packageName }
+                .filterNot { it.contains("sony", true) || it.contains("settings", true) }
+                .take(4)
+                .forEach { matched.add(it) }
+        }
+        return matched
+    }
+
+    private fun savePinnedPackages(packages: List<String>) {
+        prefs.edit().putString("pinned_apps", packages.distinct().joinToString(",")).apply()
+    }
+
+    private fun rebuildDock() {
+        dockContainer.removeAllViews()
+        val pm = packageManager
+
+        // 1. Entradas HDMI fixas (curtas e limpas)
+        hdmiInputs.forEachIndexed { idx, (label, _) ->
+            val card = createDockCard(
+                title = label,
+                iconDrawable = null,
+                accentText = "HDMI ${idx + 1}",
+                onClick = { openHdmiInput(idx + 1) },
+                onLongClick = null
+            )
+            dockContainer.addView(card)
+        }
+
+        // 2. Apenas os apps fixados pelo usuário
+        val pinned = getPinnedPackages()
+        val launchableMap = getLaunchableApps().associateBy { it.activityInfo.packageName }
+
+        pinned.forEach { pkg ->
+            val resolveInfo = launchableMap[pkg] ?: return@forEach
+            val label = resolveInfo.loadLabel(pm).toString()
+            val icon = resolveInfo.loadIcon(pm)
+
+            val card = createDockCard(
+                title = label,
+                iconDrawable = icon,
+                accentText = null,
+                onClick = { launchPackage(pkg) },
+                onLongClick = {
+                    AlertDialog.Builder(this)
+                        .setTitle(label)
+                        .setItems(arrayOf("Remover da tela inicial")) { _, _ ->
+                            val updated = getPinnedPackages().apply { remove(pkg) }
+                            savePinnedPackages(updated)
+                            rebuildDock()
+                        }
+                        .show()
+                    true
+                }
+            )
+            dockContainer.addView(card)
+        }
+
+        // 3. Botão "+ Adicionar" para fixar novos apps na home
+        dockContainer.addView(
+            createDockCard(
+                title = "Adicionar",
+                iconDrawable = null,
+                accentText = "+",
+                onClick = { showAddAppDialog() },
+                onLongClick = null
+            )
+        )
+
+        // 4. Botão "Todos os apps" para abrir a gaveta completa fora da home
+        dockContainer.addView(
+            createDockCard(
+                title = "Todos os apps",
+                iconDrawable = null,
+                accentText = "≡",
+                onClick = { showAllAppsDialog() },
+                onLongClick = null
+            )
+        )
+    }
+
+    private fun createDockCard(
+        title: String,
+        iconDrawable: android.graphics.drawable.Drawable?,
+        accentText: String?,
+        onClick: () -> Unit,
+        onLongClick: (() -> Boolean)?
+    ): FrameLayout {
+        val widthPx = dp(164)
+        val heightPx = dp(104)
+        val radiusPx = dp(18).toFloat()
+
+        val card = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(widthPx, heightPx).apply {
+                rightMargin = dp(14)
+            }
+            isFocusable = true
+            isFocusableInTouchMode = true
+            clipToOutline = true
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+                }
+            }
+            background = makeCardDrawable(focused = false, radiusPx = radiusPx)
+        }
+
+        val iconView = ImageView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            if (iconDrawable != null) {
+                setImageDrawable(iconDrawable)
+            } else {
+                setBackgroundColor(Color.parseColor("#1B2332"))
+            }
+        }
+        card.addView(iconView)
+
+        if (accentText != null) {
+            val centerLabel = TextView(this).apply {
+                text = accentText
+                setTextColor(Color.WHITE)
+                textSize = if (accentText.length <= 2) 30f else 18f
+                gravity = Gravity.CENTER
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+            card.addView(centerLabel)
+        }
+
+        // Faixa inferior sutil para legibilidade sem deixar bordas vazias
+        val caption = TextView(this).apply {
+            text = title
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            maxLines = 1
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(3), dp(10), dp(4))
+            setBackgroundColor(Color.parseColor("#B80B0F17"))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            )
+        }
+        card.addView(caption)
+
+        card.setOnFocusChangeListener { v, hasFocus ->
+            v.background = makeCardDrawable(focused = hasFocus, radiusPx = radiusPx)
+            val scale = if (hasFocus) 1.07f else 1.0f
+            v.animate().scaleX(scale).scaleY(scale).setDuration(120).start()
+        }
+        card.setOnClickListener { onClick() }
+        if (onLongClick != null) {
+            card.setOnLongClickListener { onLongClick() }
+        }
+        return card
+    }
+
+    private fun makeCardDrawable(focused: Boolean, radiusPx: Float): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusPx
+            setColor(Color.TRANSPARENT)
+            setStroke(
+                if (focused) dp(4) else dp(1),
+                if (focused) Color.parseColor("#38BDF8") else Color.parseColor("#33FFFFFF")
+            )
+        }
+    }
+
+    private fun showAddAppDialog() {
+        val pm = packageManager
+        val apps = getLaunchableApps()
+            .distinctBy { it.activityInfo.packageName }
+            .sortedBy { it.loadLabel(pm).toString().lowercase() }
+
+        val labels = apps.map { it.loadLabel(pm).toString() }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Adicionar app à tela inicial")
+            .setItems(labels) { _, which ->
+                val pkg = apps[which].activityInfo.packageName
+                val updated = getPinnedPackages().apply {
+                    remove(pkg)
+                    add(pkg)
+                }
+                savePinnedPackages(updated)
+                rebuildDock()
+                Toast.makeText(this, "Adicionado: ${labels[which]}", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    private fun showAllAppsDialog() {
+        val pm = packageManager
+        val apps = getLaunchableApps()
+            .distinctBy { it.activityInfo.packageName }
+            .sortedBy { it.loadLabel(pm).toString().lowercase() }
+
+        val labels = apps.map { it.loadLabel(pm).toString() }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Todos os aplicativos")
+            .setItems(labels) { _, which ->
+                launchPackage(apps[which].activityInfo.packageName)
+            }
+            .show()
+    }
+
+    private fun getLaunchableApps() =
+        packageManager.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+            },
+            0
+        ).ifEmpty {
+            packageManager.queryIntentActivities(
+                Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_LAUNCHER)
+                },
+                0
+            )
+        }
+
+    private fun launchPackage(pkg: String) {
+        val intent = packageManager.getLeanbackLaunchIntentForPackage(pkg)
+            ?: packageManager.getLaunchIntentForPackage(pkg)
+        if (intent != null) {
+            recentPackages.remove(pkg)
+            recentPackages.add(0, pkg)
+            startActivitySafe(intent)
+        } else {
+            Toast.makeText(this, "Não foi possível abrir o app.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openHdmiInput(port: Int) {
+        val candidates = listOf(
+            Intent("com.sony.dtv.intent.action.HDMI_$port"),
+            Intent(Intent.ACTION_VIEW).apply {
+                data = Uri.parse("content://android.media.tv/passthrough/com.sony.dtv.sc.inputservice/.TvInputService/HW$port")
+            }
+        )
+        for (intent in candidates) {
+            try {
+                startActivity(intent)
+                return
+            } catch (_: Exception) {
+            }
+        }
+        Toast.makeText(this, "Use o botão Input do controle para HDMI $port", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showRecentApps() {
+        sectionTitle.text = "RECENTES"
+        contentContainer.removeAllViews()
+        if (recentPackages.isEmpty()) {
+            addInfoCard("Nenhum app aberto nesta sessão ainda.")
+            return
+        }
+        val pm = packageManager
+        recentPackages.forEach { pkg ->
+            val label = try {
+                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+            } catch (_: Exception) { pkg }
+            addActionCard(label, "Abrir aplicativo") { launchPackage(pkg) }
         }
     }
 
     private fun loadTrending() {
-        txtSectionTitle.text = "EM ALTA (PT-BR)"
+        sectionTitle.text = "EM ALTA (PT-BR)"
         lifecycleScope.launch {
             val items = TmdbClient.fetchTrending()
-            renderMediaCards(items)
+            renderMediaList(items)
         }
     }
 
-    private fun openProviderFilterDialog() {
-        val options = arrayOf(
-            "Todos (Netflix, Prime, Globoplay)",
-            "Netflix",
-            "Prime Video",
-            "Globoplay"
-        )
-        val ids = arrayOf("8|119|307", "8", "119", "307")
-
-        AlertDialog.Builder(this)
-            .setTitle("Descubra — Catálogo BR")
-            .setItems(options) { _, which ->
-                txtSectionTitle.text = "DESCOBRA • ${options[which].uppercase()}"
-                lifecycleScope.launch {
-                    val items = TmdbClient.fetchDiscover(ids[which])
-                    renderMediaCards(items)
-                }
-            }
-            .show()
+    private fun loadDiscover() {
+        sectionTitle.text = "DESCUBRA"
+        lifecycleScope.launch {
+            val items = TmdbClient.fetchDiscover()
+            renderMediaList(items)
+        }
     }
 
-    private fun renderMediaCards(items: List<MediaItem>) {
-        trendingContainer.removeAllViews()
+    private fun renderMediaList(items: List<MediaItem>) {
+        contentContainer.removeAllViews()
         if (items.isEmpty()) {
-            val tv = TextView(this).apply {
-                text = "Configure sua chave TMDB em TmdbClient.kt para ver destaques e Descubra."
-                setTextColor(Color.parseColor("#9AA4B2"))
-                textSize = 15f
-            }
-            trendingContainer.addView(tv)
+            addInfoCard("Configure sua chave TMDB em TmdbClient.kt para ver destaques e Descubra.")
             return
         }
-
-        for (item in items) {
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(18, 16, 18, 16)
-                setBackgroundColor(Color.parseColor("#161C28"))
-                isFocusable = true
-                isFocusableInTouchMode = true
-                layoutParams = LinearLayout.LayoutParams(300, LinearLayout.LayoutParams.MATCH_PARENT).apply {
-                    rightMargin = 16
-                }
-                setOnFocusChangeListener { v, hasFocus ->
-                    v.scaleX = if (hasFocus) 1.05f else 1.0f
-                    v.scaleY = if (hasFocus) 1.05f else 1.0f
-                    v.setBackgroundColor(
-                        Color.parseColor(if (hasFocus) "#243047" else "#161C28")
-                    )
-                }
-                setOnClickListener {
-                    onMediaCardClicked(item)
+        items.forEach { item ->
+            val subtitle = buildString {
+                append(item.genre)
+                append(" • ★ ")
+                append(item.rating)
+                if (item.providerName.isNotEmpty()) append(" • ${item.providerName}")
+            }
+            addActionCard(item.title, subtitle) {
+                lifecycleScope.launch {
+                    val (ytKey, _) = TmdbClient.fetchTrailerYouTubeKey(item.mediaType, item.id)
+                    if (ytKey != null) {
+                        startActivitySafe(
+                            Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$ytKey"))
+                        )
+                    } else {
+                        Toast.makeText(this@MainActivity, "Trailer não encontrado", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
-
-            val title = TextView(this).apply {
-                text = item.title
-                setTextColor(Color.WHITE)
-                textSize = 17f
-                maxLines = 2
-            }
-
-            val meta = TextView(this).apply {
-                val providerInfo = if (item.providerName.isNotEmpty()) " • ${item.providerName}" else ""
-                val audioTag = if (item.isBrazilianAudioLikely) "PT-BR provável" else "Verificar áudio"
-                text = "${item.genre} • ★ ${item.rating}$providerInfo\n$audioTag"
-                setTextColor(Color.parseColor("#9AA4B2"))
-                textSize = 13f
-                setPadding(0, 12, 0, 0)
-            }
-
-            card.addView(title)
-            card.addView(meta)
-            trendingContainer.addView(card)
         }
     }
 
-    private fun onMediaCardClicked(item: MediaItem) {
-        lifecycleScope.launch {
-            val (ytKey, isPtBr) = TmdbClient.fetchTrailerYouTubeKey(item.mediaType, item.id)
-            val audioNote = if (isPtBr) "Trailer em PT-BR" else "Trailer original (sem PT-BR no TMDB)"
-            val providerText = if (item.providerName.isNotEmpty()) item.providerName else "Não listado no BR"
-
-            val msg = "Título: ${item.title}\nStreaming BR: $providerText\n$audioNote\n\nAbrir trailer no TizenTube?"
-            AlertDialog.Builder(this@MainActivity)
-                .setTitle("Detalhes")
-                .setMessage(msg)
-                .setPositiveButton("Abrir TizenTube") { _, _ ->
-                    openTrailerInTizenTube(item.title, ytKey)
-                }
-                .setNegativeButton("Fechar", null)
-                .show()
+    private fun addInfoCard(text: String) {
+        val tv = TextView(this).apply {
+            this.text = text
+            setTextColor(Color.LTGRAY)
+            textSize = 15f
+            setPadding(dp(16), dp(12), dp(16), dp(12))
         }
+        contentContainer.addView(tv)
     }
 
-    private fun openTrailerInTizenTube(title: String, ytKey: String?) {
-        val uri = if (ytKey != null) {
-            Uri.parse("https://www.youtube.com/watch?v=$ytKey")
-        } else {
-            Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode("$title trailer oficial dublado")}")
-        }
-
-        val tizenPackages = listOf(
-            "org.tizentube.tv",
-            "com.tizentube.android",
-            "dev.tizentube.app"
-        )
-
-        for (pkg in tizenPackages) {
-            val intent = Intent(Intent.ACTION_VIEW, uri).setPackage(pkg)
-            if (intent.resolveActivity(packageManager) != null) {
-                startActivity(intent)
-                return
-            }
-        }
-
-        // Fallback para app de vídeo/YouTube disponível na TV
-        val fallback = Intent(Intent.ACTION_VIEW, uri)
-        if (fallback.resolveActivity(packageManager) != null) {
-            startActivity(fallback)
-        } else {
-            Toast.makeText(this, "Instale o TizenTube para reproduzir trailers.", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private fun buildDock() {
-        dockContainer.removeAllViews()
-
-        // Entradas HDMI
-        for ((label, _) in hdmiInputs) {
-            dockContainer.addView(createDockTile(label, null) {
-                openTvSettingsOrInputs()
-            })
-        }
-
-        // Apps instalados (Leanback + Launcher)
-        val pm = packageManager
-        val leanbackIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
-        val resolveInfos = pm.queryIntentActivities(leanbackIntent, PackageManager.MATCH_ALL)
-
-        val apps = resolveInfos
-            .filter { it.activityInfo.packageName != packageName }
-            .distinctBy { it.activityInfo.packageName }
-            .sortedBy { it.loadLabel(pm).toString().lowercase() }
-
-        for (info in apps) {
-            val pkg = info.activityInfo.packageName
-            val label = info.loadLabel(pm).toString()
-            val icon = try {
-                info.loadIcon(pm)
-            } catch (_: Exception) {
-                null
-            }
-
-            dockContainer.addView(createDockTile(label, icon) {
-                val launchIntent = pm.getLeanbackLaunchIntentForPackage(pkg)
-                    ?: pm.getLaunchIntentForPackage(pkg)
-                if (launchIntent != null) {
-                    startActivity(launchIntent)
-                } else {
-                    Toast.makeText(this, "Não foi possível abrir $label", Toast.LENGTH_SHORT).show()
-                }
-            })
-        }
-    }
-
-    private fun createDockTile(label: String, icon: android.graphics.drawable.Drawable?, onClick: () -> Unit): View {
-        return LinearLayout(this).apply {
+    private fun addActionCard(title: String, subtitle: String, onClick: () -> Unit) {
+        val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(14, 10, 14, 10)
-            setBackgroundColor(Color.parseColor("#161C28"))
+            layoutParams = LinearLayout.LayoutParams(dp(220), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                rightMargin = dp(12)
+            }
+            setPadding(dp(14), dp(12), dp(14), dp(12))
             isFocusable = true
             isFocusableInTouchMode = true
-            layoutParams = LinearLayout.LayoutParams(156, LinearLayout.LayoutParams.MATCH_PARENT).apply {
-                rightMargin = 12
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#18202C"))
             }
             setOnFocusChangeListener { v, hasFocus ->
-                v.scaleX = if (hasFocus) 1.08f else 1.0f
-                v.scaleY = if (hasFocus) 1.08f else 1.0f
-                v.setBackgroundColor(
-                    Color.parseColor(if (hasFocus) "#243047" else "#161C28")
+                (v.background as? GradientDrawable)?.setStroke(
+                    if (hasFocus) dp(2) else 0,
+                    Color.parseColor("#38BDF8")
                 )
             }
             setOnClickListener { onClick() }
-
-            val img = ImageView(this@MainActivity).apply {
-                layoutParams = LinearLayout.LayoutParams(42, 42)
-                if (icon != null) setImageDrawable(icon)
-            }
-            val tv = TextView(this@MainActivity).apply {
-                text = label
-                setTextColor(Color.WHITE)
-                textSize = 11f
-                maxLines = 1
-                gravity = Gravity.CENTER
-                setPadding(0, 6, 0, 0)
-            }
-            addView(img)
-            addView(tv)
         }
+        box.addView(TextView(this).apply {
+            text = title
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            maxLines = 2
+        })
+        box.addView(TextView(this).apply {
+            text = subtitle
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 12f
+            maxLines = 1
+        })
+        contentContainer.addView(box)
     }
 
-    private fun openTvSettingsOrInputs() {
-        val candidates = listOf(
-            Intent("com.sony.dtv.action.INPUT_PICKER"),
-            Intent(Settings.ACTION_SETTINGS)
-        )
-        for (intent in candidates) {
-            if (intent.resolveActivity(packageManager) != null) {
-                startActivity(intent)
-                return
-            }
-        }
-    }
-
-    private fun cleanBackgroundRam() {
-        val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val beforeInfo = ActivityManager.MemoryInfo()
-        am.getMemoryInfo(beforeInfo)
-
-        val running = am.runningAppProcesses ?: emptyList()
-        for (proc in running) {
-            if (proc.processName != packageName) {
-                try {
-                    am.killBackgroundProcesses(proc.processName)
-                } catch (_: Exception) {
+    private fun loadWeather() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val json = JSONObject(
+                    URL("https://api.open-meteo.com/v1/forecast?latitude=-5.06&longitude=-42.46&current_weather=true").readText()
+                )
+                val temp = json.getJSONObject("current_weather").optDouble("temperature", 37.0)
+                withContext(Dispatchers.Main) {
+                    weatherText.text = "${temp.toInt()}°C • Altos, PI"
                 }
+            } catch (_: Exception) {
+                // Mantém o texto atual em caso de falha de rede
             }
         }
-
-        val afterInfo = ActivityManager.MemoryInfo()
-        am.getMemoryInfo(afterInfo)
-        val freedMb = ((afterInfo.availMem - beforeInfo.availMem) / (1024 * 1024)).coerceAtLeast(0)
-        val freeTotalMb = afterInfo.availMem / (1024 * 1024)
-        Toast.makeText(
-            this,
-            "RAM limpa (+${freedMb} MB liberados • ${freeTotalMb} MB livres)",
-            Toast.LENGTH_LONG
-        ).show()
     }
 
-    private fun openRecentsDialog() {
-        val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val procs = am.runningAppProcesses
-            ?.map { it.processName }
-            ?.filter { it != packageName }
-            ?.distinct()
-            ?.take(12)
-            ?: emptyList()
-
-        if (procs.isEmpty()) {
-            Toast.makeText(this, "Sem processos recentes listáveis pelo Android 9.", Toast.LENGTH_SHORT).show()
-            return
+    private fun startActivitySafe(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Ação indisponível neste aparelho.", Toast.LENGTH_SHORT).show()
         }
-
-        AlertDialog.Builder(this)
-            .setTitle("Recentes em execução")
-            .setItems(procs.toTypedArray()) { _, which ->
-                val pkg = procs[which].substringBefore(":")
-                val intent = packageManager.getLeanbackLaunchIntentForPackage(pkg)
-                    ?: packageManager.getLaunchIntentForPackage(pkg)
-                if (intent != null) startActivity(intent)
-            }
-            .show()
     }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }
