@@ -1,127 +1,140 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/rootLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0B0E14"
-    android:orientation="vertical"
+    android:background="#090D16"
     android:padding="28dp">
 
-    <!-- Topo -->
-    <RelativeLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content">
+    <!-- Topo esquerdo: filtros principais -->
+    <LinearLayout
+        android:id="@+id/topNavRow"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
 
-        <LinearLayout
+        <Button
+            android:id="@+id/btnDiscover"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:layout_marginEnd="12dp"
+            android:background="#1E293B"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:paddingHorizontal="20dp"
+            android:text="DESCUBRA"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnTrending"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:background="#151E2E"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:paddingHorizontal="20dp"
+            android:text="EM ALTA"
+            android:textColor="#CBD5E1"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Topo direito: relógio + clima (a barra de ícones utilitários/HDMI é ancorada ao lado via MainActivity) -->
+    <LinearLayout
+        android:id="@+id/clockBox"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:gravity="end"
+        android:orientation="vertical"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <TextClock
+            android:id="@+id/clockText"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:orientation="vertical">
+            android:format24Hour="HH:mm"
+            android:textColor="#FFFFFF"
+            android:textSize="34sp"
+            android:textStyle="bold" />
 
-            <TextClock
-                android:id="@+id/txtClock"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:format24Hour="HH:mm"
-                android:textColor="#FFFFFF"
-                android:textSize="36sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/txtWeather"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Carregando clima • Altos, PI"
-                android:textColor="#9AA4B2"
-                android:textSize="14sp" />
-        </LinearLayout>
-
-        <LinearLayout
+        <TextView
+            android:id="@+id/weatherText"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_alignParentEnd="true"
-            android:layout_centerVertical="true"
-            android:orientation="horizontal">
+            android:text="Altos, PI"
+            android:textColor="#94A3B8"
+            android:textSize="13sp" />
+    </LinearLayout>
 
-            <Button
-                android:id="@+id/btnDiscover"
-                android:layout_width="wrap_content"
-                android:layout_height="42dp"
-                android:layout_marginEnd="8dp"
-                android:text="Descubra" />
-
-            <Button
-                android:id="@+id/btnRecents"
-                android:layout_width="wrap_content"
-                android:layout_height="42dp"
-                android:layout_marginEnd="8dp"
-                android:text="Recentes" />
-
-            <Button
-                android:id="@+id/btnCleanRam"
-                android:layout_width="wrap_content"
-                android:layout_height="42dp"
-                android:layout_marginEnd="8dp"
-                android:text="Limpar RAM" />
-
-            <Button
-                android:id="@+id/btnWifi"
-                android:layout_width="wrap_content"
-                android:layout_height="42dp"
-                android:layout_marginEnd="8dp"
-                android:text="Wi-Fi" />
-
-            <Button
-                android:id="@+id/btnSettings"
-                android:layout_width="wrap_content"
-                android:layout_height="42dp"
-                android:text="Config" />
-        </LinearLayout>
-    </RelativeLayout>
-
-    <!-- Seção Em Alta / Descubra -->
+    <!-- Seção TMDB -->
     <TextView
-        android:id="@+id/txtSectionTitle"
+        android:id="@+id/sectionTitle"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="24dp"
-        android:layout_marginBottom="10dp"
         android:text="EM ALTA (PT-BR)"
         android:textColor="#E2E8F0"
-        android:textSize="15sp"
-        android:textStyle="bold" />
+        android:textSize="16sp"
+        android:textStyle="bold"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/topNavRow" />
 
     <HorizontalScrollView
-        android:layout_width="match_parent"
+        android:id="@+id/mediaScroll"
+        android:layout_width="0dp"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:scrollbars="none">
+        android:layout_marginTop="12dp"
+        android:layout_marginBottom="20dp"
+        android:clipToPadding="false"
+        android:scrollbars="none"
+        app:layout_constraintBottom_toTopOf="@id/dockLabel"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/sectionTitle">
 
         <LinearLayout
-            android:id="@+id/trendingContainer"
+            android:id="@+id/contentContainer"
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
+            android:gravity="center_vertical"
             android:orientation="horizontal" />
     </HorizontalScrollView>
 
-    <!-- Dock Estilo PlayStation -->
+    <!-- Dock inferior: apenas apps curados + (+) + (Todos) -->
     <TextView
+        android:id="@+id/dockLabel"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
         android:layout_marginBottom="10dp"
-        android:text="APLICATIVOS &amp; HDMI CONECTADOS"
-        android:textColor="#9AA4B2"
+        android:text="APLICATIVOS"
+        android:textColor="#94A3B8"
         android:textSize="13sp"
-        android:textStyle="bold" />
+        android:textStyle="bold"
+        app:layout_constraintBottom_toTopOf="@id/dockScroll"
+        app:layout_constraintStart_toStartOf="parent" />
 
     <HorizontalScrollView
-        android:layout_width="match_parent"
-        android:layout_height="96dp"
-        android:scrollbars="none">
+        android:id="@+id/dockScroll"
+        android:layout_width="0dp"
+        android:layout_height="118dp"
+        android:clipToPadding="false"
+        android:scrollbars="none"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent">
 
         <LinearLayout
             android:id="@+id/dockContainer"
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
+            android:gravity="center_vertical"
             android:orientation="horizontal" />
     </HorizontalScrollView>
-</LinearLayout>
+
+</androidx.constraintlayout.widget.ConstraintLayout>
