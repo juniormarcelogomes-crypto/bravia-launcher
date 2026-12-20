@@ -600,6 +600,7 @@ class MainActivity : AppCompatActivity() {
         }
         isLoadingMedia = true
         lifecycleScope.launch {
+            var errorMsg: String? = null
             try {
                 val fetched = TmdbClient.fetchTrending(trendingPage)
                 val existingIds = trendingItems.map { it.id }.toSet()
@@ -608,11 +609,16 @@ class MainActivity : AppCompatActivity() {
                 if (!reset && added.isEmpty()) {
                     Toast.makeText(this@MainActivity, "Sem mais títulos novos em Em alta", Toast.LENGTH_SHORT).show()
                 }
-            } catch (_: Exception) {
-                Toast.makeText(this@MainActivity, "Falha ao carregar Em alta", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                errorMsg = "Erro TMDB: ${e.javaClass.simpleName}: ${e.message ?: "sem detalhes"}"
             } finally {
                 isLoadingMedia = false
-                renderMediaList(trendingItems, showLoadMore = true, isDiscover = false)
+                if (trendingItems.isEmpty() && errorMsg != null) {
+                    contentContainer?.removeAllViews()
+                    addInfoCard(errorMsg)
+                } else {
+                    renderMediaList(trendingItems, showLoadMore = trendingItems.isNotEmpty(), isDiscover = false)
+                }
             }
         }
     }
@@ -628,6 +634,7 @@ class MainActivity : AppCompatActivity() {
         }
         isLoadingMedia = true
         lifecycleScope.launch {
+            var errorMsg: String? = null
             try {
                 val fetched = TmdbClient.fetchDiscover(discoverPage)
                 val existingIds = discoverItems.map { it.id }.toSet()
@@ -636,11 +643,16 @@ class MainActivity : AppCompatActivity() {
                 if (!reset && added.isEmpty()) {
                     Toast.makeText(this@MainActivity, "Sem mais títulos novos em Descubra", Toast.LENGTH_SHORT).show()
                 }
-            } catch (_: Exception) {
-                Toast.makeText(this@MainActivity, "Falha ao carregar Descubra", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                errorMsg = "Erro TMDB: ${e.javaClass.simpleName}: ${e.message ?: "sem detalhes"}"
             } finally {
                 isLoadingMedia = false
-                renderMediaList(discoverItems, showLoadMore = true, isDiscover = true)
+                if (discoverItems.isEmpty() && errorMsg != null) {
+                    contentContainer?.removeAllViews()
+                    addInfoCard(errorMsg)
+                } else {
+                    renderMediaList(discoverItems, showLoadMore = discoverItems.isNotEmpty(), isDiscover = true)
+                }
             }
         }
     }
