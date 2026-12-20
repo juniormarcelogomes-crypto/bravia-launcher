@@ -49,6 +49,9 @@ class MainActivity : AppCompatActivity() {
     private var activeTab = "trending"
     private var discoverPage = 1
     private val discoverItems = mutableListOf<MediaItem>()
+    private var trendingPage = 1
+    private val trendingItems = mutableListOf<MediaItem>()
+    private var isLoadingMedia = false
 
     private val prefs by lazy { getSharedPreferences("bravia_launcher_prefs", Context.MODE_PRIVATE) }
     private val recentPackages = mutableListOf<String>()
@@ -586,14 +589,31 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadTrending() {
+    private fun loadTrending(reset: Boolean = true) {
+        if (isLoadingMedia) return
         activeTab = "trending"
         sectionTitle?.textSize = 11f
         sectionTitle?.text = "EM ALTA (PT-BR)"
-        lifecycleScope.launch { renderMediaList(TmdbClient.fetchTrending(), showLoadMore = false) }
+        if (reset) {
+            trendingPage = 1
+            trendingItems.clear()
+        }
+        isLoadingMedia = true
+        lifecycleScope.launch {
+            val fetched = TmdbClient.fetchTrending(trendingPage)
+            val existingIds = trendingItems.map { it.id }.toSet()
+            val added = fetched.filter { it.id !in existingIds }
+            trendingItems.addAll(added)
+            isLoadingMedia = false
+            if (!reset && added.isEmpty()) {
+                Toast.makeText(this@MainActivity, "Sem mais títulos novos em Em alta", Toast.LENGTH_SHORT).show()
+            }
+            renderMediaList(trendingItems, showLoadMore = true, isDiscover = false)
+        }
     }
 
     private fun loadDiscover(reset: Boolean = false) {
+        if (isLoadingMedia) return
         activeTab = "discover"
         sectionTitle?.textSize = 11f
         sectionTitle?.text = "DESCUBRA"
@@ -601,15 +621,25 @@ class MainActivity : AppCompatActivity() {
             discoverPage = 1
             discoverItems.clear()
         }
+        isLoadingMedia = true
         lifecycleScope.launch {
-            val fetched = TmdbClient.fetchDiscover()
+            val fetched = TmdbClient.fetchDiscover(discoverPage)
             val existingIds = discoverItems.map { it.id }.toSet()
-            discoverItems.addAll(fetched.filter { it.id !in existingIds })
-            renderMediaList(discoverItems, showLoadMore = true)
+            val added = fetched.filter { it.id !in existingIds }
+            discoverItems.addAll(added)
+            isLoadingMedia = false
+            if (!reset && added.isEmpty()) {
+                Toast.makeText(this@MainActivity, "Sem mais títulos novos em Descubra", Toast.LENGTH_SHORT).show()
+            }
+            renderMediaList(discoverItems, showLoadMore = true, isDiscover = true)
         }
     }
 
-    private fun renderMediaList(items: List<MediaItem>, showLoadMore: Boolean = false) {
+    private fun renderMediaList(
+        items: List<MediaItem>,
+        showLoadMore: Boolean = false,
+        isDiscover: Boolean = true
+    ) { {
         val container = contentContainer ?: return
         container.removeAllViews()
         if (items.isEmpty()) {
@@ -738,10 +768,15 @@ class MainActivity : AppCompatActivity() {
                     v.animate().scaleX(s).scaleY(s).setDuration(120).start()
                 }
                 setOnClickListener {
-                    discoverPage += 1
-                    loadDiscover(reset = false)
+                    if (isLoadingMedia) return@setOnClickListener
+                    if (isDiscover) {
+                        discoverPage += 1
+                        loadDiscover(reset = false)
+                    } else {
+                        trendingPage += 1
+                        loadTrending(reset = false)
+                    }
                 }
-            }
             moreCard.addView(TextView(this).apply {
                 text = "+"
                 setTextColor(Color.parseColor("#38BDF8"))
