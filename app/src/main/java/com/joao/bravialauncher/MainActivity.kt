@@ -754,9 +754,18 @@ class MainActivity : AppCompatActivity() {
                 lifecycleScope.launch {
                     val (ytKey, _) = TmdbClient.fetchTrailerYouTubeKey(item.mediaType, item.id)
                     if (ytKey != null) {
-                        startActivitySafe(
-                            Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$ytKey"))
-                        )
+                        val url = Uri.parse("https://www.youtube.com/watch?v=$ytKey")
+                        val tizenPkg = findTizenTubePackage()
+                        val tizenIntent = if (tizenPkg != null) {
+                            Intent(Intent.ACTION_VIEW, url).apply { setPackage(tizenPkg) }
+                        } else {
+                            null
+                        }
+                        if (tizenIntent != null && tizenIntent.resolveActivity(packageManager) != null) {
+                            startActivitySafe(tizenIntent)
+                        } else {
+                            startActivitySafe(Intent(Intent.ACTION_VIEW, url))
+                        }
                     } else {
                         Toast.makeText(this@MainActivity, "Trailer não encontrado", Toast.LENGTH_SHORT).show()
                     }
@@ -883,4 +892,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun findTizenTubePackage(): String? {
+        return getLaunchableApps()
+            .firstOrNull {
+                val pkg = it.activityInfo.packageName.lowercase()
+                val label = it.loadLabel(packageManager).toString().lowercase()
+                pkg.contains("tizentube") || label.contains("tizentube")
+            }
+            ?.activityInfo?.packageName
+    }
 }
