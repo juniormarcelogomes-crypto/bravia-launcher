@@ -12,7 +12,8 @@ data class MediaItem(
     val genre: String,
     val rating: String,
     val posterUrl: String,
-    val mediaType: String
+    val mediaType: String,
+    val provider: String = ""
 )
 
 object TmdbClient {
@@ -38,6 +39,32 @@ object TmdbClient {
             url = "https://api.themoviedb.org/3/discover/movie?api_key=$API_KEY&language=pt-BR&sort_by=popularity.desc&page=${page.coerceAtLeast(1)}",
             defaultMediaType = "movie"
         )
+
+    suspend fun fetchStreamingProviderBR(mediaType: String, id: String): String =
+        withContext(Dispatchers.IO) {
+            if (API_KEY.isBlank()) return@withContext ""
+            try {
+                val cleanId = id.substringAfterLast("_").filter { it.isDigit() }
+                if (cleanId.isBlank()) return@withContext ""
+                val safeType = if (mediaType == "tv") "tv" else "movie"
+                val json = getJson(
+                    "https://api.themoviedb.org/3/$safeType/$cleanId/watch/providers?api_key=$API_KEY"
+                ) ?: return@withContext ""
+                val br = json.optJSONObject("results")?.optJSONObject("BR") ?: return@withContext ""
+                val flatrate = br.optJSONArray("flatrate")
+                if (flatrate != null && flatrate.length() > 0) {
+                    val names = mutableListOf<String>()
+                    for (i in 0 until minOf(flatrate.length(), 2)) {
+                        val name = flatrate.optJSONObject(i)?.optString("provider_name").orEmpty()
+                        if (name.isNotBlank()) names.add(name)
+                    }
+                    return@withContext names.joinToString(" / ")
+                }
+                ""
+            } catch (_: Exception) {
+                ""
+            }
+        }
 
     suspend fun fetchTrailerYouTubeKey(mediaType: String, id: String): Pair<String?, String?> =
         withContext(Dispatchers.IO) {
