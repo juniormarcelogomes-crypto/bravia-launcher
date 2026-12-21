@@ -434,6 +434,7 @@ class MainActivity : AppCompatActivity() {
 
         val items = listOf(
             "football" to "Futebol",
+            "mic" to "Comando de voz",
             "recents" to "Apps recentes",
             "cache" to "Limpar cache",
             "wifi" to "Wi-Fi",
@@ -601,12 +602,6 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.END
             setPadding(dp(10), dp(5), dp(10), dp(6))
-            // Fundo praticamente transparente (translucidez ultra sutil)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#12FFFFFF"))
-                setStroke(dp(1), Color.parseColor("#1EFFFFFF"))
-            }
             isFocusable = false
             isClickable = false
             descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
@@ -805,7 +800,7 @@ class MainActivity : AppCompatActivity() {
             renderFootballGrid()
         } else {
             sectionTitle.text = "FUTEBOL"
-            sectionSubtitle.visibility = View.VISIBLE
+            sectionSubtitle.visibility = View.GONE
             sectionSubtitle.text = "Carregando jogos do dia..."
         }
         loadFootballMatches(openGrid = true)
@@ -948,13 +943,13 @@ class MainActivity : AppCompatActivity() {
             listToShow = todayList
             showDate = false
             sectionTitle.text = "JOGOS DE HOJE (${todayList.size})"
-            sectionSubtitle.visibility = View.VISIBLE
+            sectionSubtitle.visibility = View.GONE
             sectionSubtitle.text = ""
         } else {
             listToShow = footballMatches.take(24)
             showDate = true
             sectionTitle.text = "FUTEBOL • PRÓXIMOS JOGOS"
-            sectionSubtitle.visibility = View.VISIBLE
+            sectionSubtitle.visibility = View.GONE
             sectionSubtitle.text = "Sem jogos marcados para hoje • Exibindo agenda próxima"
         }
 
@@ -1305,7 +1300,7 @@ class MainActivity : AppCompatActivity() {
         refreshNavPills()
         renderFlamengoWidget()
         sectionTitle.text = "EM ALTA (PT-BR)"
-        sectionSubtitle.visibility = View.VISIBLE
+        sectionSubtitle.visibility = View.GONE
         sectionSubtitle.text = "OK: Trailer ou Assistir Depois"
 
         val focusIndex: Int? = if (reset) null else (trendingItems.size - 1).coerceAtLeast(0)
@@ -1351,7 +1346,7 @@ class MainActivity : AppCompatActivity() {
         refreshNavPills()
         renderFlamengoWidget()
         sectionTitle.text = "DESCUBRA"
-        sectionSubtitle.visibility = View.VISIBLE
+        sectionSubtitle.visibility = View.GONE
         sectionSubtitle.text = "OK: Trailer ou Assistir Depois"
 
         val focusIndex: Int? = if (reset) null else (discoverItems.size - 1).coerceAtLeast(0)
@@ -1398,7 +1393,7 @@ class MainActivity : AppCompatActivity() {
 
         val saved = watchLaterStore.getAll()
         sectionTitle.text = "ASSISTIR DEPOIS (${saved.size})"
-        sectionSubtitle.visibility = View.VISIBLE
+        sectionSubtitle.visibility = View.GONE
         sectionSubtitle.text = if (saved.isNotEmpty()) {
             "OK: abrir trailer • Segurar OK ou MENU: marcar como assistido"
         } else {
@@ -1873,8 +1868,7 @@ class MainActivity : AppCompatActivity() {
             dockHint.visibility = View.VISIBLE
             dockHint.text = "MODO ORGANIZAR • Use ◀ ▶ para mover • OK ou VOLTAR para salvar"
         } else {
-            dockHint.visibility = View.VISIBLE
-            dockHint.text = "Segurar OK ou MENU: organizar"
+            dockHint.visibility = View.GONE
         }
 
         dockContainer.removeAllViews()
@@ -2039,7 +2033,7 @@ class MainActivity : AppCompatActivity() {
     private fun renderRecentsCarousel(focusFirst: Boolean) {
         loadRecentPackages()
         dockLabel.text = "APPS RECENTES"
-        dockHint.visibility = View.VISIBLE
+        dockHint.visibility = View.GONE
         dockHint.text = "Voltar para fechar • Indicações permanecem ativas"
         dockContainer.removeAllViews()
 
