@@ -22,11 +22,6 @@ jobs:
         with:
           gradle-version: 8.7
 
-      - name: Inspect MainActivity around line 237
-        run: |
-          git rev-parse HEAD
-          nl -ba app/src/main/java/com/joao/bravialauncher/MainActivity.kt | sed -n '225,250p'
-
       - name: Build APK
         run: gradle assembleDebug
 

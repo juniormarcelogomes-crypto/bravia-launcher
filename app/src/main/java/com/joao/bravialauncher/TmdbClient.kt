@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 
 data class MediaItem(
     val id: String,
@@ -136,7 +137,7 @@ object TmdbClient {
                     val genreIds = obj.optJSONArray("genre_ids")
                     val firstGenreId = genreIds?.optInt(0, -1) ?: -1
                     val genre = genreMap[firstGenreId] ?: "Título"
-                    val rating = String.format("%.1f", obj.optDouble("vote_average", 0.0))
+                    val rating = String.format(Locale.US, "%.1f", obj.optDouble("vote_average", 0.0))
                     val mediaType = obj.optString("media_type").ifBlank { defaultMediaType }
 
                     out.add(
