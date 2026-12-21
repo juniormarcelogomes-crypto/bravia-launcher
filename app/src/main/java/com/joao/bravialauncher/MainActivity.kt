@@ -179,7 +179,7 @@ class MainActivity : AppCompatActivity() {
         rebuildDock()
 
         loadWeather()
-        loadTrending(reset = true)
+        toggleFootballView()
     }
 
     override fun onResume() {
@@ -364,8 +364,8 @@ class MainActivity : AppCompatActivity() {
             cornerRadius = dp(999).toFloat()
             when {
                 focused -> {
-                    setColor(Color.parseColor("#2E14B8A6"))
-                    setStroke(dp(2), Color.parseColor("#5EEAD4"))
+                    setColor(Color.parseColor("#2E3B82F6"))
+                    setStroke(dp(2), Color.parseColor("#60A5FA"))
                 }
                 active -> {
                     setColor(Color.parseColor("#22FFFFFF"))
@@ -380,7 +380,7 @@ class MainActivity : AppCompatActivity() {
             val underline = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(2).toFloat()
-                setColor(Color.parseColor("#5EEAD4"))
+                setColor(Color.parseColor("#60A5FA"))
             }
             val layers = LayerDrawable(arrayOf<Drawable>(pill, underline))
             layers.setLayerInset(1, dp(16), dp(31), dp(16), dp(3))
@@ -414,7 +414,7 @@ class MainActivity : AppCompatActivity() {
                 this,
                 "bookmark_clock",
                 sizeDp = 14,
-                colorHex = if (wlActive || wlFocused) "#5EEAD4" else "#B4CCD0"
+                colorHex = if (wlActive || wlFocused) "#60A5FA" else "#B4CCD0"
             )
         )
         val s = if (wlFocused) 1.04f else 1.0f
@@ -434,7 +434,6 @@ class MainActivity : AppCompatActivity() {
 
         val items = listOf(
             "football" to "Futebol",
-            "mic" to "Comando de voz",
             "recents" to "Apps recentes",
             "cache" to "Limpar cache",
             "wifi" to "Wi-Fi",
@@ -480,6 +479,12 @@ class MainActivity : AppCompatActivity() {
             utilityIcons[kind] = icon
             utilitiesBar.addView(container)
         }
+        utilitiesBar.setPadding(dp(8), dp(3), dp(8), dp(3))
+        utilitiesBar.background = GradientDrawable().apply {
+            cornerRadius = dp(999).toFloat()
+            setColor(Color.parseColor("#14FFFFFF"))
+            setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+        }
         refreshUtilityStyles()
     }
 
@@ -496,16 +501,16 @@ class MainActivity : AppCompatActivity() {
             val isMicListening = kind == "mic" && isListeningVoice
             val strokeColor = when {
                 isMicListening -> "#EF4444"
-                focused -> "#5EEAD4"
-                active -> "#5EEAD4"
+                focused -> "#60A5FA"
+                active -> "#60A5FA"
                 else -> "#00000000"
             }
             val fillColor = when {
                 isMicListening -> "#44EF4444"
-                focused && active -> "#4414B8A6"
-                focused -> "#3314B8A6"
-                active -> "#3314B8A6"
-                else -> "#14FFFFFF"
+                focused && active -> "#443B82F6"
+                focused -> "#333B82F6"
+                active -> "#333B82F6"
+                else -> "#00000000"
             }
             view.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -574,7 +579,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyWeatherSnapshot(snapshot: WeatherSnapshot) {
-        weatherTemp.text = snapshot.tempC?.let { "${it}°C" } ?: "--°C"
+        val c = snapshot.condition
+        val icon = when {
+            c.contains("Chuv") || c == "Garoa" || c == "Tempestade" -> "🌧"
+            c.contains("Nublado") || c == "Neblina" -> "☁"
+            else -> "☀"
+        }
+        weatherTemp.text = snapshot.tempC?.let { "$icon ${it}°C" } ?: "--°C"
         weatherCondition.text = snapshot.condition
         weatherMeta.text = snapshot.dateLocation
     }
@@ -694,17 +705,23 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderFlamengoWidget() {
         val card = flamengoCard ?: return
-        if (activeTab == "football") {
-            card.visibility = View.GONE
-            return
+        // Dados da API com mais de 3h após o jogo são antigos: usa o jogos.json
+        val live = currentFlamengoLive?.takeIf { l ->
+            l.timestampMs == null || System.currentTimeMillis() - l.timestampMs < 3 * 60 * 60 * 1000L
         }
-
-        val live = currentFlamengoLive
         val matchedJson = FootballRepository.findMatchingFlamengoJson(footballMatches, live)
         val fallbackJson = if (live == null) matchedJson else null
 
         if (live == null && fallbackJson == null) {
-            card.visibility = View.GONE
+            flamengoLeagueText?.text = "FLAMENGO"
+            flamengoHomeName?.text = "FLA"
+            flamengoAwayName?.text = ""
+            flamengoCenterText?.text = ""
+            flamengoAwayLogo?.visibility = View.INVISIBLE
+            flamengoMetaText?.text = "Sem jogo agendado no momento"
+            flamengoBadgeRow?.removeAllViews()
+            bindClubLogo(FootballRepository.FLAMENGO_LOGO_URL, "Flamengo", flamengoHomeLogo, sizeDp = 20)
+            card.visibility = View.VISIBLE
             return
         }
 
@@ -726,8 +743,9 @@ class MainActivity : AppCompatActivity() {
         val showScore = live != null && (live.isLive || live.isFinished) &&
             live.homeGoals != null && live.awayGoals != null
 
-        flamengoHomeName?.text = homeName
-        flamengoAwayName?.text = awayName
+        flamengoHomeName?.text = FootballRepository.normName(homeName).take(3).uppercase()
+        flamengoAwayName?.text = FootballRepository.normName(awayName).take(3).uppercase()
+        if (live?.isLive == true) flamengoLeagueText?.append(" • AO VIVO ${live.elapsed ?: ""}'")
         flamengoCenterText?.text = if (showScore) "${live?.homeGoals} × ${live?.awayGoals}" else "×"
 
         val statusOrDate = when {
@@ -737,7 +755,10 @@ class MainActivity : AppCompatActivity() {
             matchedJson != null -> listOf(matchedJson.date, matchedJson.time).filter { it.isNotBlank() }.joinToString(" • ")
             else -> ""
         }
-        flamengoMetaText?.text = statusOrDate
+        val next = footballMatches.firstOrNull {
+            FootballRepository.isFlamengoMatch(it) && it.stableKey != matchedJson?.stableKey
+        }
+        flamengoMetaText?.text = if (next != null) "Próx: ${next.home} × ${next.away} • ${next.date} ${next.time}" else statusOrDate
         flamengoMetaText?.setTextColor(
             Color.parseColor(if (live != null && live.isLive) "#FCA5A5" else "#DCEEEF")
         )
@@ -775,8 +796,8 @@ class MainActivity : AppCompatActivity() {
         isRecentsMode = false
         isReorderMode = false
         refreshNavPills()
-        flamengoCard?.visibility = View.GONE
-        dockSection.visibility = View.GONE
+        renderFlamengoWidget()
+        dockSection.visibility = View.VISIBLE
         contentScroll.visibility = View.GONE
         footballScroll.visibility = View.VISIBLE
 
@@ -866,7 +887,7 @@ class MainActivity : AppCompatActivity() {
                     else -> 12 * 60 * 60 * 1000L
                 }
 
-                if ((now - lastFetch) >= minIntervalMs && countToday < 95) {
+                if (((now - lastFetch) >= minIntervalMs || savedDay != dayKey) && countToday < 95) {
                     val fresh = FootballRepository.fetchFlamengoFromApi(
                         prefs = prefs,
                         apiFootballKey = apiFootballKey,
@@ -907,9 +928,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderFootballGrid() {
         activeTab = "football"
+        val hadFocus = footballGrid.hasFocus()
+        val firstRender = footballGrid.childCount == 0
         refreshNavPills()
-        flamengoCard?.visibility = View.GONE
-        dockSection.visibility = View.GONE
+        renderFlamengoWidget()
+        dockSection.visibility = View.VISIBLE
         contentScroll.visibility = View.GONE
         footballScroll.visibility = View.VISIBLE
 
@@ -924,9 +947,9 @@ class MainActivity : AppCompatActivity() {
         if (todayList.isNotEmpty()) {
             listToShow = todayList
             showDate = false
-            sectionTitle.text = "FUTEBOL • JOGOS DE HOJE (${todayList.size})"
+            sectionTitle.text = "JOGOS DE HOJE (${todayList.size})"
             sectionSubtitle.visibility = View.VISIBLE
-            sectionSubtitle.text = "Pressione Voltar ou o ícone de bola para retornar à tela inicial"
+            sectionSubtitle.text = ""
         } else {
             listToShow = footballMatches.take(24)
             showDate = true
@@ -945,7 +968,7 @@ class MainActivity : AppCompatActivity() {
         val dm = resources.displayMetrics
         val widthDp = dm.widthPixels / dm.density
         val cols = when {
-            widthDp >= 960f -> 3
+            widthDp >= 900f -> 4
             widthDp >= 640f -> 2
             else -> 1
         }
@@ -953,29 +976,29 @@ class MainActivity : AppCompatActivity() {
         val gap = dp(12)
         // Desconta paddings laterais de rootContainer (56dp) e footballGrid (12dp) + margens internas
         val availPx = (dm.widthPixels - dp(68)).coerceAtLeast(dp(300))
-        val cardW = ((availPx - gap * cols) / cols).coerceAtLeast(dp(220))
+        val cardW = ((availPx - gap * cols) / cols).coerceAtLeast(dp(200))
 
         ordered.forEach { match ->
             val live = if (matchedFla != null && match.stableKey == matchedFla.stableKey) currentFlamengoLive else null
             footballGrid.addView(buildFootballCard(match, live, FootballRepository.isFlamengoMatch(match), cardW, gap, showDate))
         }
 
-        footballGrid.post { footballGrid.getChildAt(0)?.requestFocus() }
+        if (hadFocus || firstRender) footballGrid.post { footballGrid.getChildAt(0)?.requestFocus() }
     }
 
     private fun makeMatchCardBg(isFla: Boolean, focused: Boolean): GradientDrawable =
         GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
             intArrayOf(
-                Color.parseColor(if (isFla) "#D92A1219" else "#D90B242B"),
-                Color.parseColor(if (isFla) "#D91B0C12" else "#D9081921")
+                Color.parseColor(if (isFla) "#D9111F3D" else "#D90B242B"),
+                Color.parseColor(if (isFla) "#D90B152B" else "#D9081921")
             )
         ).apply {
             cornerRadius = dp(16).toFloat()
             val strokeW = if (focused) dp(2) else dp(1)
             val strokeColor = when {
-                focused -> "#5EEAD4"
-                isFla -> "#77EF4444"
+                focused -> "#60A5FA"
+                isFla -> "#883B82F6"
                 else -> "#2EFFFFFF"
             }
             setStroke(strokeW, Color.parseColor(strokeColor))
@@ -1077,7 +1100,7 @@ class MainActivity : AppCompatActivity() {
                 background = GradientDrawable().apply {
                     cornerRadius = dp(999).toFloat()
                     setColor(Color.parseColor("#33EF4444"))
-                    setStroke(1, Color.parseColor("#66EF4444"))
+                    setStroke(1, Color.parseColor("#663B82F6"))
                 }
             })
         }
@@ -1377,7 +1400,7 @@ class MainActivity : AppCompatActivity() {
         sectionTitle.text = "ASSISTIR DEPOIS (${saved.size})"
         sectionSubtitle.visibility = View.VISIBLE
         sectionSubtitle.text = if (saved.isNotEmpty()) {
-            "OK: abrir trailer • Segurar OK ou MENU: remover"
+            "OK: abrir trailer • Segurar OK ou MENU: marcar como assistido"
         } else {
             "Clique em um filme ou série em Em Alta ou Descubra para salvar aqui"
         }
@@ -1469,7 +1492,7 @@ class MainActivity : AppCompatActivity() {
                 card.addView(removePill)
             } else if (item.id in savedIds) {
                 card.addView(ImageView(this).apply {
-                    setImageDrawable(BrandLogos.makeIcon(this@MainActivity, "check_circle", 15, "#5EEAD4"))
+                    setImageDrawable(BrandLogos.makeIcon(this@MainActivity, "check_circle", 15, "#60A5FA"))
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
                         setColor(Color.parseColor("#B807191E"))
@@ -1516,7 +1539,7 @@ class MainActivity : AppCompatActivity() {
             val providerView = TextView(this).apply {
                 text = initialProvider
                 visibility = if (initialProvider.isNotBlank()) View.VISIBLE else View.GONE
-                setTextColor(Color.parseColor("#5EEAD4"))
+                setTextColor(Color.parseColor("#60A5FA"))
                 textSize = 9.4f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 maxLines = 1
@@ -1585,8 +1608,8 @@ class MainActivity : AppCompatActivity() {
                 setOnFocusChangeListener { v, hasFocus ->
                     v.background = GradientDrawable().apply {
                         cornerRadius = radiusPx
-                        setColor(Color.parseColor(if (hasFocus) "#3314B8A6" else "#18102A31"))
-                        setStroke(dp(if (hasFocus) 2 else 1), Color.parseColor(if (hasFocus) "#5EEAD4" else "#44FFFFFF"))
+                        setColor(Color.parseColor(if (hasFocus) "#333B82F6" else "#18102A31"))
+                        setStroke(dp(if (hasFocus) 2 else 1), Color.parseColor(if (hasFocus) "#60A5FA" else "#44FFFFFF"))
                     }
                     val s = if (hasFocus) 1.05f else 1.0f
                     v.animate().scaleX(s).scaleY(s).setDuration(120).start()
@@ -1603,7 +1626,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 addView(TextView(this@MainActivity).apply {
                     text = "+"
-                    setTextColor(Color.parseColor("#5EEAD4"))
+                    setTextColor(Color.parseColor("#60A5FA"))
                     textSize = 26f
                     gravity = Gravity.CENTER
                 })
@@ -1684,7 +1707,7 @@ class MainActivity : AppCompatActivity() {
                 setOnFocusChangeListener { v, hasFocus ->
                     v.background = GradientDrawable().apply {
                         cornerRadius = dp(14).toFloat()
-                        setColor(Color.parseColor(if (hasFocus) "#4414B8A6" else "#22FFFFFF"))
+                        setColor(Color.parseColor(if (hasFocus) "#443B82F6" else "#22FFFFFF"))
                         setStroke(dp(if (hasFocus) 2 else 1), Color.parseColor(if (hasFocus) accentHex else "#33FFFFFF"))
                     }
                     val s = if (hasFocus) 1.04f else 1.0f
@@ -1709,21 +1732,23 @@ class MainActivity : AppCompatActivity() {
             return opt
         }
 
-        val btnTrailer = makeActionOption("play", "Assistir Trailer", "#5EEAD4") {
+        val btnTrailer = makeActionOption("play", "Assistir Trailer", "#60A5FA") {
             openTrailerForItem(item)
         }
         val btnWatchLaterAction = makeActionOption(
             iconKind = if (alreadySaved) "check_circle" else "plus_circle",
-            label = if (alreadySaved) "Remover da Lista" else "Assistir Depois",
-            accentHex = if (alreadySaved) "#FCA5A5" else "#5EEAD4"
+            label = if (alreadySaved) "Já assisti" else "Assistir Depois",
+            accentHex = if (alreadySaved) "#FCA5A5" else "#60A5FA"
         ) {
             if (alreadySaved) {
                 watchLaterStore.remove(item.id)
-                showToast("Removido de Assistir Depois")
+                showToast("Marcado como assistido")
             } else {
                 watchLaterStore.add(item, providerOverride = provider)
                 showToast("Salvo em Assistir Depois")
             }
+            dialog.dismiss()
+            if (activeTab == "watch_later") showWatchLaterTab()
             // Atualiza o ícone de salvo nos cards visíveis.
             if (activeTab == "trending") {
                 renderMediaList(trendingItems, trendingItems.isNotEmpty(), "trending", null)
@@ -1750,12 +1775,12 @@ class MainActivity : AppCompatActivity() {
     private fun confirmRemoveFromWatchLater(item: MediaItem) {
         AlertDialog.Builder(this)
             .setTitle(item.title)
-            .setItems(arrayOf("▶ Assistir Trailer", "Remover de Assistir Depois")) { _, which ->
+            .setItems(arrayOf("▶ Assistir Trailer", "✓ Marcar como assistido")) { _, which ->
                 if (which == 0) {
                     openTrailerForItem(item)
                 } else {
                     watchLaterStore.remove(item.id)
-                    showToast("Removido de Assistir Depois")
+                    showToast("Marcado como assistido")
                     showWatchLaterTab()
                 }
             }
@@ -2026,7 +2051,7 @@ class MainActivity : AppCompatActivity() {
             widthDp = 112,
             heightDp = 66,
             highlightReorder = false,
-            accentHex = "#EF4444",
+            accentHex = "#3B82F6",
             onClick = { closeAllBackgroundApps() },
             onLongClick = null
         )
@@ -2130,7 +2155,7 @@ class MainActivity : AppCompatActivity() {
         widthDp: Int,
         heightDp: Int,
         highlightReorder: Boolean,
-        accentHex: String = "#5EEAD4",
+        accentHex: String = "#60A5FA",
         onClick: () -> Unit,
         onLongClick: (() -> Boolean)?
     ): FrameLayout {
@@ -2149,7 +2174,7 @@ class MainActivity : AppCompatActivity() {
             }
             background = GradientDrawable().apply {
                 cornerRadius = radiusPx
-                setColor(Color.parseColor(if (accentHex == "#EF4444") "#44361318" else "#CC0D2329"))
+                setColor(Color.parseColor(if (accentHex == "#3B82F6") "#44361318" else "#CC0D2329"))
             }
             foreground = makeCardBorder(focused = highlightReorder, radiusPx = radiusPx, accentHex = accentHex)
         }
@@ -2186,7 +2211,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             tile.addView(TextView(this).apply {
                 text = glyph.orEmpty()
-                setTextColor(Color.parseColor(if (accentHex == "#EF4444") "#FCA5A5" else "#E2F1F3"))
+                setTextColor(Color.parseColor(if (accentHex == "#3B82F6") "#FCA5A5" else "#E2F1F3"))
                 textSize = 20f
                 gravity = Gravity.CENTER
                 layoutParams = FrameLayout.LayoutParams(
@@ -2230,7 +2255,7 @@ class MainActivity : AppCompatActivity() {
     private fun makeCardBorder(
         focused: Boolean,
         radiusPx: Float,
-        accentHex: String = "#5EEAD4"
+        accentHex: String = "#60A5FA"
     ): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = radiusPx
@@ -2381,7 +2406,7 @@ class MainActivity : AppCompatActivity() {
             }
             if (isPinned) {
                 iconBox.addView(ImageView(this).apply {
-                    setImageDrawable(BrandLogos.makeIcon(this@MainActivity, "check_circle", 12, "#5EEAD4"))
+                    setImageDrawable(BrandLogos.makeIcon(this@MainActivity, "check_circle", 12, "#60A5FA"))
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
                         setColor(Color.parseColor("#C806181C"))
@@ -2552,8 +2577,8 @@ class MainActivity : AppCompatActivity() {
                 setOnFocusChangeListener { v, hasFocus ->
                     v.background = GradientDrawable().apply {
                         cornerRadius = dp(14).toFloat()
-                        setColor(Color.parseColor(if (hasFocus) "#3D14B8A6" else "#1FFFFFFF"))
-                        setStroke(dp(if (hasFocus) 2 else 1), Color.parseColor(if (hasFocus) "#5EEAD4" else "#33FFFFFF"))
+                        setColor(Color.parseColor(if (hasFocus) "#3D3B82F6" else "#1FFFFFFF"))
+                        setStroke(dp(if (hasFocus) 2 else 1), Color.parseColor(if (hasFocus) "#60A5FA" else "#33FFFFFF"))
                     }
                     val s = if (hasFocus) 1.06f else 1.0f
                     v.animate().scaleX(s).scaleY(s).setDuration(110).start()
@@ -2629,7 +2654,7 @@ class MainActivity : AppCompatActivity() {
         voiceBanner.background = GradientDrawable().apply {
             cornerRadius = dp(999).toFloat()
             setColor(Color.parseColor("#E6061C22"))
-            setStroke(dp(1), Color.parseColor("#66EF4444"))
+            setStroke(dp(1), Color.parseColor("#663B82F6"))
         }
         voiceDot.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -2682,6 +2707,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onError(error: Int) {
+                if (speechRecognizer !== recognizer || !isListeningVoice) return
                 val msg = when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH -> "Não entendi o comando"
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Nenhum som detectado"
@@ -2762,9 +2788,11 @@ class MainActivity : AppCompatActivity() {
     private fun stopVoiceListening(hideBanner: Boolean) {
         isListeningVoice = false
         micPulseJob?.cancel()
+        val old = speechRecognizer
+        speechRecognizer = null
         try {
-            speechRecognizer?.stopListening()
-            speechRecognizer?.cancel()
+            old?.setRecognitionListener(null)
+            old?.destroy()
         } catch (_: Exception) {
             // ignora
         }
@@ -2802,6 +2830,11 @@ class MainActivity : AppCompatActivity() {
                 appsKeyLongTriggered = false
                 return true
             }
+        }
+
+        if (code == KeyEvent.KEYCODE_SEARCH) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) triggerVoiceCommand()
+            return true
         }
 
         // Botão HDMI / Input do controle

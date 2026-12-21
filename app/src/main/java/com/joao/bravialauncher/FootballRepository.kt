@@ -273,12 +273,8 @@ object FootballRepository {
         if (apiFootballKey.isBlank() || apiFootballKey.startsWith("COLE_")) return null
         var conn: HttpURLConnection? = null
         return try {
-            val query = if (useTodayQuery) {
-                val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = tzBr }.format(Date(nowMs))
-                "team=$FLAMENGO_TEAM_ID&date=$today&timezone=America/Sao_Paulo"
-            } else {
-                "team=$FLAMENGO_TEAM_ID&next=1"
-            }
+            // Plano gratuito não aceita "next": busca por data e filtra o Flamengo
+            val query = "date=$dayKey&timezone=America/Sao_Paulo"
             val c = (URL("https://v3.football.api-sports.io/fixtures?$query").openConnection() as HttpURLConnection).apply {
                 connectTimeout = 8000
                 readTimeout = 8000
@@ -296,9 +292,11 @@ object FootballRepository {
             if (code !in 200..299) return null
             val body = c.inputStream.bufferedReader().use { it.readText() }
             val resp = JSONObject(body).optJSONArray("response") ?: return null
-            if (resp.length() == 0) return null
-
-            val fixtureObj = resp.getJSONObject(0)
+            val fixtureObj = (0 until resp.length()).map { resp.getJSONObject(it) }.firstOrNull { f ->
+                val t = f.getJSONObject("teams")
+                t.getJSONObject("home").optInt("id") == FLAMENGO_TEAM_ID ||
+                    t.getJSONObject("away").optInt("id") == FLAMENGO_TEAM_ID
+            } ?: return null
             val leagueObj = fixtureObj.optJSONObject("league")
             val fixture = fixtureObj.getJSONObject("fixture")
             val status = fixture.getJSONObject("status")
