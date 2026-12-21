@@ -22,7 +22,17 @@ jobs:
         with:
           gradle-version: 8.7
 
+      - name: Preparar chave de assinatura
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          test -n "$KEYSTORE_BASE64" || { echo "Falta o secret KEYSTORE_BASE64"; exit 1; }
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/bravia.p12"
+
       - name: Build APK
+        env:
+          KEYSTORE_FILE: ${{ runner.temp }}/bravia.p12
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: gradle assembleDebug
 
       - name: Upload APK
