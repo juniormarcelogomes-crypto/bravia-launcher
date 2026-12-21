@@ -180,6 +180,23 @@ class MainActivity : AppCompatActivity() {
 
         loadWeather()
         toggleFootballView()
+
+        addOnNewIntentListener { handleLauncherIntent(it) }
+        handleLauncherIntent(intent)
+    }
+
+    private fun handleLauncherIntent(i: Intent) {
+        if (i.action == Intent.ACTION_ALL_APPS) {
+            openAllAppsDrawer()
+        } else if (i.hasCategory(Intent.CATEGORY_HOME)) {
+            closeOverlays()
+            isReorderMode = false
+            isRecentsMode = false
+            if (activeTab != "football") toggleFootballView()
+            rebuildDock()
+            footballScroll.scrollTo(0, 0)
+            footballGrid.post { footballGrid.getChildAt(0)?.requestFocus() }
+        }
     }
 
     override fun onResume() {
@@ -364,12 +381,10 @@ class MainActivity : AppCompatActivity() {
             cornerRadius = dp(999).toFloat()
             when {
                 focused -> {
-                    setColor(Color.parseColor("#2E3B82F6"))
-                    setStroke(dp(2), Color.parseColor("#60A5FA"))
+                    setColor(Color.parseColor("#803B82F6"))
                 }
                 active -> {
                     setColor(Color.parseColor("#22FFFFFF"))
-                    setStroke(dp(1), Color.parseColor("#445EEAD4"))
                 }
                 else -> {
                     setColor(Color.TRANSPARENT)
@@ -392,6 +407,11 @@ class MainActivity : AppCompatActivity() {
     private fun applyButtonPill(btn: Button, active: Boolean) {
         val focused = btn.isFocused
         btn.stateListAnimator = null
+        val kind = if (btn === btnDiscover) "compass" else "trending"
+        val ic = BrandLogos.makeIcon(this, kind, 16, if (focused || active) "#FFFFFF" else "#B4CCD0")
+        ic.setBounds(0, 0, dp(16), dp(16))
+        btn.setCompoundDrawablesRelative(ic, null, null, null)
+        btn.compoundDrawablePadding = dp(6)
         btn.background = makeNavPillBackground(active, focused)
         btn.typeface = Typeface.create(Typeface.DEFAULT, if (active || focused) Typeface.BOLD else Typeface.NORMAL)
         btn.setTextColor(Color.parseColor(if (focused || active) "#FFFFFF" else "#B4CCD0"))
@@ -484,7 +504,6 @@ class MainActivity : AppCompatActivity() {
         utilitiesBar.background = GradientDrawable().apply {
             cornerRadius = dp(999).toFloat()
             setColor(Color.parseColor("#14FFFFFF"))
-            setStroke(dp(1), Color.parseColor("#33FFFFFF"))
         }
         refreshUtilityStyles()
     }
@@ -508,16 +527,15 @@ class MainActivity : AppCompatActivity() {
             }
             val fillColor = when {
                 isMicListening -> "#44EF4444"
-                focused && active -> "#443B82F6"
-                focused -> "#333B82F6"
-                active -> "#333B82F6"
+                focused && active -> "#993B82F6"
+                focused -> "#993B82F6"
+                active -> "#553B82F6"
                 else -> "#00000000"
             }
             view.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor(fillColor))
                 if (focused || active) {
-                    setStroke(dp(if (focused) 2 else 1), Color.parseColor(strokeColor))
                 }
             }
             val iconColor = when {
@@ -985,8 +1003,8 @@ class MainActivity : AppCompatActivity() {
         GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
             intArrayOf(
-                Color.parseColor(if (isFla) "#D9111F3D" else "#D90B242B"),
-                Color.parseColor(if (isFla) "#D90B152B" else "#D9081921")
+                Color.parseColor(if (focused) "#F22563EB" else if (isFla) "#D9111F3D" else "#D90B242B"),
+                Color.parseColor(if (focused) "#F21E3A8A" else if (isFla) "#D90B152B" else "#D9081921")
             )
         ).apply {
             cornerRadius = dp(16).toFloat()
@@ -996,7 +1014,6 @@ class MainActivity : AppCompatActivity() {
                 isFla -> "#883B82F6"
                 else -> "#2EFFFFFF"
             }
-            setStroke(strokeW, Color.parseColor(strokeColor))
         }
 
     private fun buildFootballCard(
@@ -1095,7 +1112,6 @@ class MainActivity : AppCompatActivity() {
                 background = GradientDrawable().apply {
                     cornerRadius = dp(999).toFloat()
                     setColor(Color.parseColor("#33EF4444"))
-                    setStroke(1, Color.parseColor("#663B82F6"))
                 }
             })
         }
@@ -1476,7 +1492,6 @@ class MainActivity : AppCompatActivity() {
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
                         setColor(Color.parseColor("#B807191E"))
-                        setStroke(1, Color.parseColor("#44FFFFFF"))
                     }
                     layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP or Gravity.END).apply {
                         topMargin = dp(7)
@@ -1598,13 +1613,11 @@ class MainActivity : AppCompatActivity() {
                 background = GradientDrawable().apply {
                     cornerRadius = radiusPx
                     setColor(Color.parseColor("#18102A31"))
-                    setStroke(dp(1), Color.parseColor("#44FFFFFF"))
                 }
                 setOnFocusChangeListener { v, hasFocus ->
                     v.background = GradientDrawable().apply {
                         cornerRadius = radiusPx
                         setColor(Color.parseColor(if (hasFocus) "#333B82F6" else "#18102A31"))
-                        setStroke(dp(if (hasFocus) 2 else 1), Color.parseColor(if (hasFocus) "#60A5FA" else "#44FFFFFF"))
                     }
                     val s = if (hasFocus) 1.05f else 1.0f
                     v.animate().scaleX(s).scaleY(s).setDuration(120).start()
@@ -1657,7 +1670,6 @@ class MainActivity : AppCompatActivity() {
                 intArrayOf(Color.parseColor("#F20C2B32"), Color.parseColor("#F2071A21"))
             ).apply {
                 cornerRadius = dp(20).toFloat()
-                setStroke(dp(1), Color.parseColor("#445EEAD4"))
             }
         }
 
@@ -1697,13 +1709,11 @@ class MainActivity : AppCompatActivity() {
                 background = GradientDrawable().apply {
                     cornerRadius = dp(14).toFloat()
                     setColor(Color.parseColor("#22FFFFFF"))
-                    setStroke(dp(1), Color.parseColor("#33FFFFFF"))
                 }
                 setOnFocusChangeListener { v, hasFocus ->
                     v.background = GradientDrawable().apply {
                         cornerRadius = dp(14).toFloat()
                         setColor(Color.parseColor(if (hasFocus) "#443B82F6" else "#22FFFFFF"))
-                        setStroke(dp(if (hasFocus) 2 else 1), Color.parseColor(if (hasFocus) accentHex else "#33FFFFFF"))
                     }
                     val s = if (hasFocus) 1.04f else 1.0f
                     v.animate().scaleX(s).scaleY(s).setDuration(100).start()
@@ -2253,11 +2263,7 @@ class MainActivity : AppCompatActivity() {
     ): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = radiusPx
-        setColor(Color.TRANSPARENT)
-        setStroke(
-            if (focused) dp(2) else dp(1),
-            Color.parseColor(if (focused) accentHex else "#2CFFFFFF")
-        )
+        setColor(Color.parseColor(if (focused) "#2E60A5FA" else "#00000000"))
     }
 
     // ------------------------------------------------------------------
@@ -2289,7 +2295,6 @@ class MainActivity : AppCompatActivity() {
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(Color.parseColor("#F50A2830"), Color.parseColor("#F505161D"))
             ).apply {
-                setStroke(dp(1), Color.parseColor("#335EEAD4"))
             }
             translationX = drawerW.toFloat()
         }
@@ -2523,7 +2528,6 @@ class MainActivity : AppCompatActivity() {
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(Color.parseColor("#EE0B2A32"), Color.parseColor("#FA05151C"))
             ).apply {
-                setStroke(dp(1), Color.parseColor("#335EEAD4"))
             }
             translationY = dp(180).toFloat()
         }
@@ -2538,10 +2542,10 @@ class MainActivity : AppCompatActivity() {
         })
 
         val inputs = listOf(
-            Triple(1, "HDMI 1 • TV Box", "tv_box"),
-            Triple(2, "HDMI 2 • PS5", "ps5"),
-            Triple(3, "HDMI 3 • Soundbar", "soundbar"),
-            Triple(4, "HDMI 4 • PC", "pc")
+            Triple(1, "HDMI 1", "hdmi"),
+            Triple(2, "HDMI 2", "hdmi"),
+            Triple(3, "HDMI 3", "hdmi"),
+            Triple(4, "HDMI 4", "hdmi")
         )
 
         val row = LinearLayout(this).apply {
@@ -2566,13 +2570,11 @@ class MainActivity : AppCompatActivity() {
                 background = GradientDrawable().apply {
                     cornerRadius = dp(14).toFloat()
                     setColor(Color.parseColor("#1FFFFFFF"))
-                    setStroke(dp(1), Color.parseColor("#33FFFFFF"))
                 }
                 setOnFocusChangeListener { v, hasFocus ->
                     v.background = GradientDrawable().apply {
                         cornerRadius = dp(14).toFloat()
-                        setColor(Color.parseColor(if (hasFocus) "#3D3B82F6" else "#1FFFFFFF"))
-                        setStroke(dp(if (hasFocus) 2 else 1), Color.parseColor(if (hasFocus) "#60A5FA" else "#33FFFFFF"))
+                        setColor(Color.parseColor(if (hasFocus) "#803B82F6" else "#1FFFFFFF"))
                     }
                     val s = if (hasFocus) 1.06f else 1.0f
                     v.animate().scaleX(s).scaleY(s).setDuration(110).start()
@@ -2648,7 +2650,6 @@ class MainActivity : AppCompatActivity() {
         voiceBanner.background = GradientDrawable().apply {
             cornerRadius = dp(999).toFloat()
             setColor(Color.parseColor("#E6061C22"))
-            setStroke(dp(1), Color.parseColor("#663B82F6"))
         }
         voiceDot.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL

@@ -422,6 +422,40 @@ object BrandLogos {
         val r = s * 0.36f
 
         when (kind) {
+            "compass" -> {
+                c.drawCircle(cx, cy, s*0.43f, stroke)
+                android.graphics.Path().let { p -> p.moveTo(s*0.68f, s*0.32f); p.lineTo(s*0.57f, s*0.57f); p.lineTo(s*0.32f, s*0.68f); p.lineTo(s*0.43f, s*0.43f); p.lineTo(s*0.68f, s*0.32f); c.drawPath(p, stroke) }
+            }
+            "trending" -> {
+                android.graphics.Path().let { p -> p.moveTo(s*0.1f, s*0.12f); p.lineTo(s*0.1f, s*0.86f); p.lineTo(s*0.92f, s*0.86f); c.drawPath(p, stroke) }
+                android.graphics.Path().let { p -> p.moveTo(s*0.22f, s*0.66f); p.lineTo(s*0.42f, s*0.42f); p.lineTo(s*0.56f, s*0.56f); p.lineTo(s*0.86f, s*0.22f); c.drawPath(p, stroke) }
+                android.graphics.Path().let { p -> p.moveTo(s*0.66f, s*0.22f); p.lineTo(s*0.86f, s*0.22f); p.lineTo(s*0.86f, s*0.42f); c.drawPath(p, stroke) }
+            }
+            "football" -> {
+                c.drawCircle(cx, cy, s*0.43f, stroke)
+                android.graphics.Path().let { p -> p.moveTo(s*0.5f, s*0.32f); p.lineTo(s*0.67f, s*0.45f); p.lineTo(s*0.61f, s*0.65f); p.lineTo(s*0.39f, s*0.65f); p.lineTo(s*0.33f, s*0.45f); p.lineTo(s*0.5f, s*0.32f); c.drawPath(p, stroke) }
+                c.drawLine(s*0.5f, s*0.32f, s*0.5f, s*0.07f, stroke)
+                c.drawLine(s*0.67f, s*0.45f, s*0.91f, s*0.37f, stroke)
+                c.drawLine(s*0.61f, s*0.65f, s*0.76f, s*0.85f, stroke)
+                c.drawLine(s*0.39f, s*0.65f, s*0.24f, s*0.85f, stroke)
+                c.drawLine(s*0.33f, s*0.45f, s*0.09f, s*0.37f, stroke)
+            }
+            "recents" -> {
+                c.drawRoundRect(s*0.32f, s*0.32f, s*0.88f, s*0.88f, s*0.08f, s*0.08f, stroke)
+                android.graphics.Path().let { p -> p.moveTo(s*0.18f, s*0.66f); p.lineTo(s*0.12f, s*0.66f); p.lineTo(s*0.12f, s*0.12f); p.lineTo(s*0.66f, s*0.12f); p.lineTo(s*0.66f, s*0.18f); c.drawPath(p, stroke) }
+            }
+            "cache" -> {
+                c.drawLine(s*0.9f, s*0.1f, s*0.56f, s*0.44f, stroke)
+                android.graphics.Path().let { p -> p.moveTo(s*0.44f, s*0.36f); p.lineTo(s*0.66f, s*0.58f); p.lineTo(s*0.46f, s*0.9f); p.lineTo(s*0.1f, s*0.56f); p.lineTo(s*0.44f, s*0.36f); c.drawPath(p, stroke) }
+                c.drawLine(s*0.26f, s*0.72f, s*0.38f, s*0.6f, stroke)
+                c.drawLine(s*0.36f, s*0.82f, s*0.47f, s*0.69f, stroke)
+            }
+            "bookmark_clock" -> {
+                c.drawArc(s*0.08f, s*0.08f, s*0.84f, s*0.84f, 60f, 300f, false, stroke)
+                c.drawLine(s*0.46f, s*0.24f, s*0.46f, s*0.46f, stroke)
+                c.drawLine(s*0.46f, s*0.46f, s*0.6f, s*0.54f, stroke)
+                android.graphics.Path().let { p -> p.moveTo(s*0.6f, s*0.6f); p.lineTo(s*0.92f, s*0.6f); p.lineTo(s*0.92f, s*0.95f); p.lineTo(s*0.76f, s*0.83f); p.lineTo(s*0.6f, s*0.95f); p.lineTo(s*0.6f, s*0.6f); c.drawPath(p, fill) }
+            }
             "football" -> {
                 // Bola de futebol monocromática limpa
                 c.drawCircle(cx, cy, r, stroke)
