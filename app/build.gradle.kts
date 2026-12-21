@@ -19,6 +19,20 @@ android {
         }
     }
 
+    signingConfigs {
+        getByName("debug") {
+            // Chave fixa vinda dos Secrets do GitHub (ver build.yml)
+            val path = System.getenv("KEYSTORE_FILE")
+            if (path != null) {
+                storeFile = file(path)
+                storeType = "pkcs12"
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = "bravia"
+                keyPassword = System.getenv("KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
