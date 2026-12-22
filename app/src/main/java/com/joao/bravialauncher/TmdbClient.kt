@@ -14,8 +14,13 @@ data class MediaItem(
     val rating: String,
     val posterUrl: String,
     val mediaType: String,
-    val provider: String = ""
-)
+    val provider: String = "",
+    val imdbId: String = ""
+) {
+    /** Tipo no formato do Stremio ("tv" do TMDB vira "series"). */
+    val stremioType: String
+        get() = if (mediaType == "tv" || mediaType == "series") "series" else "movie"
+}
 
 object TmdbClient {
 
@@ -40,6 +45,25 @@ object TmdbClient {
             url = "https://api.themoviedb.org/3/discover/movie?api_key=$API_KEY&language=pt-BR&sort_by=popularity.desc&page=${page.coerceAtLeast(1)}",
             defaultMediaType = "movie"
         )
+
+    private val imdbRegex = Regex("tt\\d{5,}")
+
+    fun isValidImdbId(id: String): Boolean = imdbRegex.matches(id)
+
+    /** Busca o IMDb ID via external_ids; retorna "" se não houver ou em caso de falha. */
+    suspend fun fetchImdbId(mediaType: String, id: String): String =
+        withContext(Dispatchers.IO) {
+            try {
+                val cleanId = id.substringAfterLast("_").filter { it.isDigit() }
+                if (cleanId.isBlank()) return@withContext ""
+                val type = if (mediaType == "tv" || mediaType == "series") "tv" else "movie"
+                val imdb = getJson("https://api.themoviedb.org/3/$type/$cleanId/external_ids?api_key=$API_KEY")
+                    ?.optString("imdb_id").orEmpty()
+                if (isValidImdbId(imdb)) imdb else ""
+            } catch (_: Exception) {
+                ""
+            }
+        }
 
     suspend fun fetchStreamingProviderBR(mediaType: String, id: String): String =
         withContext(Dispatchers.IO) {
@@ -139,6 +163,8 @@ object TmdbClient {
                     val genre = genreMap[firstGenreId] ?: "Título"
                     val rating = String.format(Locale.US, "%.1f", obj.optDouble("vote_average", 0.0))
                     val mediaType = obj.optString("media_type").ifBlank { defaultMediaType }
+
+                    if (mediaType == "person") continue
 
                     out.add(
                         MediaItem(

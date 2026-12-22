@@ -24,8 +24,13 @@ data class FootballMatch(
     val channels: List<String>,
     val homeLogo: String = "",
     val awayLogo: String = "",
-    val leagueLogo: String = ""
+    val leagueLogo: String = "",
+    val youtubeLiveUrl: String? = null,
+    val youtubeChannelUrl: String? = null,
+    val youtubeBroadcaster: String? = null
 ) {
+    val hasYouTube: Boolean
+        get() = youtubeLiveUrl != null || youtubeChannelUrl != null
     val stableKey: String
         get() = "${FootballRepository.normName(home)}_${FootballRepository.normName(away)}_${date.trim()}_${time.trim()}"
 }
@@ -148,10 +153,22 @@ object FootballRepository {
                     channels = channels,
                     homeLogo = obj.optString("home_logo").ifBlank { obj.optString("homeLogo") }.trim(),
                     awayLogo = obj.optString("away_logo").ifBlank { obj.optString("awayLogo") }.trim(),
-                    leagueLogo = obj.optString("league_logo").ifBlank { obj.optString("leagueLogo") }.trim()
+                    leagueLogo = obj.optString("league_logo").ifBlank { obj.optString("leagueLogo") }.trim(),
+                    youtubeLiveUrl = optText(obj, "youtubeLiveUrl"),
+                    youtubeChannelUrl = optText(obj, "youtubeChannelUrl"),
+                    youtubeBroadcaster = optText(obj, "youtubeBroadcaster")
                 )
                 if (seenKeys.add(match.stableKey)) {
                     out.add(match)
+                } else {
+                    // Duplicado (pinned + matches): aproveita os links que faltarem.
+                    val i2 = out.indexOfFirst { it.stableKey == match.stableKey }
+                    val old = out[i2]
+                    out[i2] = old.copy(
+                        youtubeLiveUrl = old.youtubeLiveUrl ?: match.youtubeLiveUrl,
+                        youtubeChannelUrl = old.youtubeChannelUrl ?: match.youtubeChannelUrl,
+                        youtubeBroadcaster = old.youtubeBroadcaster ?: match.youtubeBroadcaster
+                    )
                 }
             }
         }
@@ -161,6 +178,9 @@ object FootballRepository {
         readArray("matches")
         return out
     }
+
+    private fun optText(obj: JSONObject, name: String): String? =
+        if (obj.isNull(name)) null else obj.optString(name).trim().ifBlank { null }
 
     /**
      * Faz o casamento seguro entre o registro do Flamengo em jogos.json e o estado da API-Football.

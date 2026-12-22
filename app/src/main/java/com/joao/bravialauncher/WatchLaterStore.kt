@@ -24,7 +24,8 @@ class WatchLaterStore(private val prefs: SharedPreferences) {
                         rating = o.optString("rating", "0.0"),
                         posterUrl = o.optString("posterUrl", ""),
                         mediaType = o.optString("mediaType", "movie"),
-                        provider = o.optString("provider", "")
+                        provider = o.optString("provider", ""),
+                        imdbId = o.optString("imdbId", "")
                     )
                 )
             }
@@ -53,6 +54,13 @@ class WatchLaterStore(private val prefs: SharedPreferences) {
         return removed
     }
 
+    /** Grava o IMDb ID de um item já salvo, sem mudar a ordem da lista. */
+    fun updateImdbId(id: String, imdbId: String) {
+        val current = getAll()
+        if (current.none { it.id == id && it.imdbId != imdbId }) return
+        save(current.map { if (it.id == id) it.copy(imdbId = imdbId) else it })
+    }
+
     private fun save(items: List<MediaItem>) {
         val arr = JSONArray()
         items.forEach { item ->
@@ -64,6 +72,7 @@ class WatchLaterStore(private val prefs: SharedPreferences) {
             o.put("posterUrl", item.posterUrl)
             o.put("mediaType", item.mediaType)
             o.put("provider", item.provider)
+            o.put("imdbId", item.imdbId)
             arr.put(o)
         }
         prefs.edit().putString(key, arr.toString()).apply()

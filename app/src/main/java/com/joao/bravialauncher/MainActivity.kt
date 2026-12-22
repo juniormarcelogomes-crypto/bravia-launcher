@@ -15,6 +15,9 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
+import android.media.tv.TvContract
+import android.media.tv.TvInputInfo
+import android.media.tv.TvInputManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -106,8 +109,11 @@ class MainActivity : AppCompatActivity() {
     private val utilityIcons = mutableMapOf<String, ImageView>()
 
     // --- Estado ---
-    private var activeTab = "trending" // trending | discover | watch_later | football
-    private var previousContentTab = "trending"
+    private var activeTab = "discover" // trending | discover | watch_later | football
+    private var previousContentTab = "discover"
+
+    // Overlays (gaveta de apps e lista HDMI)
+    private var focusBeforeOverlay: View? = null
     private var discoverPage = 1
     private val discoverItems = mutableListOf<MediaItem>()
     private var trendingPage = 1
@@ -179,7 +185,7 @@ class MainActivity : AppCompatActivity() {
         rebuildDock()
 
         loadWeather()
-        toggleFootballView()
+        showHome()
 
         addOnNewIntentListener { handleLauncherIntent(it) }
         handleLauncherIntent(intent)
@@ -188,15 +194,49 @@ class MainActivity : AppCompatActivity() {
     private fun handleLauncherIntent(i: Intent) {
         if (i.action == Intent.ACTION_ALL_APPS) {
             openAllAppsDrawer()
-        } else if (i.hasCategory(Intent.CATEGORY_HOME)) {
-            closeOverlays()
-            isReorderMode = false
-            isRecentsMode = false
-            if (activeTab != "football") toggleFootballView()
-            rebuildDock()
-            footballScroll.scrollTo(0, 0)
-            footballGrid.post { footballGrid.getChildAt(0)?.requestFocus() }
+        } else if (i.hasCategory(Intent.CATEGORY_HOME) && !isFirstIntent) {
+            showHome()
         }
+        isFirstIntent = false
+    }
+
+    private var isFirstIntent = true
+
+    /** Tela inicial: sempre a aba Descubra. */
+    private fun showHome() {
+        closeOverlays()
+        isReorderMode = false
+        reorderingPackage = null
+        isRecentsMode = false
+        refreshUtilityStyles()
+        rebuildDock()
+        contentScroll.scrollTo(0, 0)
+        if (discoverItems.isEmpty()) {
+            loadDiscover(reset = true, focusFirst = true)
+        } else {
+            showContentTab("discover")
+            contentContainer.post { contentContainer.getChildAt(0)?.requestFocus() }
+        }
+    }
+
+    /** Volta para uma aba de conteúdo reaproveitando o que já foi carregado. */
+    private fun showContentTab(tab: String) {
+        if (tab == "watch_later") {
+            showWatchLaterTab()
+            return
+        }
+        val items = if (tab == "trending") trendingItems else discoverItems
+        if (items.isEmpty()) {
+            if (tab == "trending") loadTrending(reset = true) else loadDiscover(reset = true)
+            return
+        }
+        exitFootballChrome()
+        activeTab = tab
+        previousContentTab = tab
+        refreshNavPills()
+        renderFlamengoWidget()
+        sectionTitle.text = if (tab == "trending") "EM ALTA (PT-BR)" else "DESCUBRA"
+        renderMediaList(items, true, tab, null)
     }
 
     override fun onResume() {
@@ -797,11 +837,8 @@ class MainActivity : AppCompatActivity() {
     private fun toggleFootballView() {
         closeOverlays()
         if (activeTab == "football") {
-            when (previousContentTab) {
-                "discover" -> loadDiscover(reset = false)
-                "watch_later" -> showWatchLaterTab()
-                else -> loadTrending(reset = false)
-            }
+            showContentTab(previousContentTab)
+            rebuildDock()
             return
         }
         previousContentTab = activeTab
@@ -810,7 +847,7 @@ class MainActivity : AppCompatActivity() {
         isReorderMode = false
         refreshNavPills()
         renderFlamengoWidget()
-        dockSection.visibility = View.VISIBLE
+        dockSection.visibility = View.GONE
         contentScroll.visibility = View.GONE
         footballScroll.visibility = View.VISIBLE
 
@@ -945,7 +982,7 @@ class MainActivity : AppCompatActivity() {
         val firstRender = footballGrid.childCount == 0
         refreshNavPills()
         renderFlamengoWidget()
-        dockSection.visibility = View.VISIBLE
+        dockSection.visibility = View.GONE
         contentScroll.visibility = View.GONE
         footballScroll.visibility = View.VISIBLE
 
@@ -1229,6 +1266,21 @@ class MainActivity : AppCompatActivity() {
         }
         card.addView(channelsRow)
 
+        if (match.hasYouTube) {
+            card.addView(TextView(this).apply {
+                text = listOfNotNull("▶ YouTube", match.youtubeBroadcaster).joinToString(" • ")
+                setTextColor(Color.parseColor("#FCA5A5"))
+                textSize = 9.5f
+                gravity = Gravity.CENTER
+                setPadding(0, dp(6), 0, 0)
+            })
+            card.setOnClickListener {
+                if (!ExternalApps.openYouTube(this, match)) {
+                    showToast("Não foi possível abrir a transmissão no YouTube")
+                }
+            }
+        }
+
         return card
     }
 
@@ -1354,7 +1406,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadDiscover(reset: Boolean = false) {
+    private fun loadDiscover(reset: Boolean = false, focusFirst: Boolean = false) {
         exitFootballChrome()
         if (isLoadingMedia && activeTab == "discover" && !reset) return
         activeTab = "discover"
@@ -1365,7 +1417,11 @@ class MainActivity : AppCompatActivity() {
         sectionSubtitle.visibility = View.GONE
         sectionSubtitle.text = "OK: Trailer ou Assistir Depois"
 
-        val focusIndex: Int? = if (reset) null else (discoverItems.size - 1).coerceAtLeast(0)
+        val focusIndex: Int? = when {
+            focusFirst -> 0
+            reset -> null
+            else -> (discoverItems.size - 1).coerceAtLeast(0)
+        }
         if (reset) {
             discoverPage = 1
             discoverItems.clear()
@@ -1497,7 +1553,7 @@ class MainActivity : AppCompatActivity() {
                         topMargin = dp(7)
                         rightMargin = dp(7)
                     }
-                    setOnClickListener { confirmRemoveFromWatchLater(item) }
+                    setOnClickListener { showMediaActionDialog(item) }
                 }
                 card.addView(removePill)
             } else if (item.id in savedIds) {
@@ -1579,24 +1635,20 @@ class MainActivity : AppCompatActivity() {
                 v.animate().scaleX(s).scaleY(s).setDuration(120).start()
             }
 
+            card.setOnClickListener { showMediaActionDialog(item) }
             if (mode == "watch_later") {
-                // Na aba Assistir Depois: clique abre trailer diretamente; long-press / MENU remove.
-                card.setOnClickListener { openTrailerForItem(item) }
                 card.setOnLongClickListener {
-                    confirmRemoveFromWatchLater(item)
+                    showMediaActionDialog(item)
                     true
                 }
                 card.setOnKeyListener { _, keyCode, event ->
                     if (keyCode == KeyEvent.KEYCODE_MENU && event.action == KeyEvent.ACTION_DOWN) {
-                        confirmRemoveFromWatchLater(item)
+                        showMediaActionDialog(item)
                         true
                     } else {
                         false
                     }
                 }
-            } else {
-                // Em Descubra / Em Alta: abre pop-up flutuante com Trailer e Assistir Depois lado a lado.
-                card.setOnClickListener { showMediaActionDialog(item) }
             }
 
             contentContainer.addView(card)
@@ -1658,138 +1710,126 @@ class MainActivity : AppCompatActivity() {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
 
-        val alreadySaved = watchLaterStore.contains(item.id)
-        val typeLabel = if (item.mediaType == "tv") "Série" else "Filme"
+        val inWatchLater = activeTab == "watch_later"
+        val typeLabel = if (item.stremioType == "series") "Série" else "Filme"
         val provider = item.provider.ifBlank { providerCache[item.id].orEmpty() }
 
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(20), dp(24), dp(22))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#F20C2B32"), Color.parseColor("#F2071A21"))
-            ).apply {
+            setPadding(dp(20), dp(18), dp(20), dp(18))
+            background = GradientDrawable().apply {
                 cornerRadius = dp(20).toFloat()
+                setColor(Color.parseColor("#F20C2B32"))
             }
         }
-
         panel.addView(TextView(this).apply {
             text = item.title
             setTextColor(Color.WHITE)
-            textSize = 18f
+            textSize = 17f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         })
         panel.addView(TextView(this).apply {
-            val parts = mutableListOf("$typeLabel • ${item.genre} • ★ ${item.rating}")
-            if (provider.isNotBlank()) parts.add(provider)
-            text = parts.joinToString("  •  ")
+            text = listOf("$typeLabel • ${item.genre} • ★ ${item.rating}", provider)
+                .filter { it.isNotBlank() }.joinToString("  •  ")
             setTextColor(Color.parseColor("#9CC8CD"))
             textSize = 12f
-            setPadding(0, dp(4), 0, dp(18))
+            setPadding(0, dp(4), 0, dp(12))
         })
 
-        fun makeActionOption(
-            iconKind: String,
-            label: String,
-            accentHex: String,
-            onClick: () -> Unit
-        ): LinearLayout {
-            val opt = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                isFocusable = true
-                isFocusableInTouchMode = true
-                isClickable = true
-                setPadding(dp(18), dp(14), dp(18), dp(14))
-                layoutParams = LinearLayout.LayoutParams(dp(200), dp(54)).apply {
-                    marginEnd = dp(12)
-                }
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat()
-                    setColor(Color.parseColor("#22FFFFFF"))
-                }
-                setOnFocusChangeListener { v, hasFocus ->
-                    v.background = GradientDrawable().apply {
-                        cornerRadius = dp(14).toFloat()
-                        setColor(Color.parseColor(if (hasFocus) "#443B82F6" else "#22FFFFFF"))
-                    }
-                    val s = if (hasFocus) 1.04f else 1.0f
-                    v.animate().scaleX(s).scaleY(s).setDuration(100).start()
-                }
-                setOnClickListener {
-                    dialog.dismiss()
-                    onClick()
-                }
-            }
-            opt.addView(ImageView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(10) }
-                setImageDrawable(BrandLogos.makeIcon(this@MainActivity, iconKind, 18, accentHex))
-            })
-            opt.addView(TextView(this).apply {
+        val options = mutableListOf<Pair<String, () -> Unit>>(
+            "Assistir trailer" to { openTrailerForItem(item) },
+            (if (item.stremioType == "series") "Assistir série" else "Assistir filme") to { openInStremio(item) }
+        )
+        if (inWatchLater) {
+            options.add("Marcar como assistido" to { markAsWatched(item) })
+        } else {
+            options.add("Assistir depois" to { saveForLater(item, provider) })
+        }
+
+        val rows = options.map { (label, action) ->
+            TextView(this).apply {
+                id = View.generateViewId()
                 text = label
                 setTextColor(Color.WHITE)
-                textSize = 13.5f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                maxLines = 1
-            })
-            return opt
-        }
-
-        val btnTrailer = makeActionOption("play", "Assistir Trailer", "#60A5FA") {
-            openTrailerForItem(item)
-        }
-        val btnWatchLaterAction = makeActionOption(
-            iconKind = if (alreadySaved) "check_circle" else "plus_circle",
-            label = if (alreadySaved) "Já assisti" else "Assistir Depois",
-            accentHex = if (alreadySaved) "#FCA5A5" else "#60A5FA"
-        ) {
-            if (alreadySaved) {
-                watchLaterStore.remove(item.id)
-                showToast("Marcado como assistido")
-            } else {
-                watchLaterStore.add(item, providerOverride = provider)
-                showToast("Salvo em Assistir Depois")
-            }
-            dialog.dismiss()
-            if (activeTab == "watch_later") showWatchLaterTab()
-            // Atualiza o ícone de salvo nos cards visíveis.
-            if (activeTab == "trending") {
-                renderMediaList(trendingItems, trendingItems.isNotEmpty(), "trending", null)
-            } else if (activeTab == "discover") {
-                renderMediaList(discoverItems, discoverItems.isNotEmpty(), "discover", null)
+                textSize = 14f
+                gravity = Gravity.CENTER_VERTICAL
+                isFocusable = true
+                isFocusableInTouchMode = true
+                setPadding(dp(16), 0, dp(16), 0)
+                layoutParams = LinearLayout.LayoutParams(dp(300), dp(48)).apply { topMargin = dp(8) }
+                background = makeListItemBg(focused = false)
+                setOnFocusChangeListener { v, hasFocus -> v.background = makeListItemBg(hasFocus) }
+                setOnClickListener {
+                    dialog.dismiss()
+                    action()
+                }
+                panel.addView(this)
             }
         }
-        (btnWatchLaterAction.layoutParams as LinearLayout.LayoutParams).marginEnd = 0
-
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            addView(btnTrailer)
-            addView(btnWatchLaterAction)
-        }
-        panel.addView(row)
+        linkVertically(rows)
 
         dialog.setContentView(panel)
         dialog.window?.setLayout(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         dialog.show()
-        btnTrailer.post { btnTrailer.requestFocus() }
+        rows.first().post { rows.first().requestFocus() }
     }
 
-    private fun confirmRemoveFromWatchLater(item: MediaItem) {
-        AlertDialog.Builder(this)
-            .setTitle(item.title)
-            .setItems(arrayOf("▶ Assistir Trailer", "✓ Marcar como assistido")) { _, which ->
-                if (which == 0) {
-                    openTrailerForItem(item)
-                } else {
-                    watchLaterStore.remove(item.id)
-                    showToast("Marcado como assistido")
-                    showWatchLaterTab()
-                }
+    private fun makeListItemBg(focused: Boolean): GradientDrawable = GradientDrawable().apply {
+        cornerRadius = dp(12).toFloat()
+        setColor(Color.parseColor(if (focused) "#CC2563EB" else "#22FFFFFF"))
+        if (focused) setStroke(dp(2), Color.WHITE)
+    }
+
+    /** Navegação D-pad explícita: o foco nunca sai da lista. */
+    private fun linkVertically(rows: List<View>) {
+        rows.forEachIndexed { i, row ->
+            row.nextFocusUpId = rows[(i - 1).coerceAtLeast(0)].id
+            row.nextFocusDownId = rows[(i + 1).coerceAtMost(rows.lastIndex)].id
+            row.nextFocusLeftId = row.id
+            row.nextFocusRightId = row.id
+        }
+    }
+
+    private fun saveForLater(item: MediaItem, provider: String) {
+        if (watchLaterStore.contains(item.id)) {
+            showToast("Já está em Assistir Depois")
+            return
+        }
+        watchLaterStore.add(item, providerOverride = provider)
+        showToast("Salvo em Assistir Depois")
+        // Atualiza o ícone de salvo mantendo o foco no mesmo cartaz.
+        val items = if (activeTab == "trending") trendingItems else discoverItems
+        val index = items.indexOfFirst { it.id == item.id }
+        renderMediaList(items, items.isNotEmpty(), activeTab, index.takeIf { it >= 0 })
+    }
+
+    private fun markAsWatched(item: MediaItem) {
+        val index = watchLaterStore.getAll().indexOfFirst { it.id == item.id }
+        watchLaterStore.remove(item.id)
+        showToast("Marcado como assistido")
+        showWatchLaterTab()
+        val count = watchLaterStore.getAll().size
+        if (count == 0) {
+            btnWatchLater.requestFocus()
+        } else {
+            val next = index.coerceIn(0, count - 1)
+            contentContainer.post { contentContainer.getChildAt(next)?.requestFocus() }
+        }
+    }
+
+    private fun openInStremio(item: MediaItem) {
+        lifecycleScope.launch {
+            val imdbId = item.imdbId.takeIf { TmdbClient.isValidImdbId(it) }
+                ?: TmdbClient.fetchImdbId(item.mediaType, item.id)
+            if (imdbId.isNotBlank()) watchLaterStore.updateImdbId(item.id, imdbId)
+            when (ExternalApps.openStremio(this@MainActivity, item.stremioType, imdbId)) {
+                ExternalApps.Result.OPENED -> Unit
+                ExternalApps.Result.APP_ONLY -> showToast("Procure “${item.title}” no Stremio")
+                ExternalApps.Result.FAILED -> showToast("Stremio não encontrado nesta TV")
             }
-            .show()
+        }
     }
 
     private fun openTrailerForItem(item: MediaItem) {
@@ -1962,7 +2002,10 @@ class MainActivity : AppCompatActivity() {
                     heightDp = 66,
                     highlightReorder = false,
                     onClick = { openAllAppsDrawer() },
-                    onLongClick = null
+                    onLongClick = {
+                        toggleRecentsMode()
+                        true
+                    }
                 )
             )
         }
@@ -2017,12 +2060,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun toggleRecentsMode() {
         closeOverlays()
-        if (activeTab == "football") {
-            exitFootballChrome()
-            activeTab = previousContentTab
-            refreshNavPills()
-            renderFlamengoWidget()
-        }
+        if (activeTab == "football") showContentTab(previousContentTab)
         if (isRecentsMode) {
             exitRecentsMode()
         } else {
@@ -2264,6 +2302,24 @@ class MainActivity : AppCompatActivity() {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = radiusPx
         setColor(Color.parseColor(if (focused) "#2E60A5FA" else "#00000000"))
+        if (focused) setStroke(dp(3), Color.parseColor(accentHex))
+    }
+
+    // Enquanto um overlay está aberto, o D-pad não alcança a tela de trás.
+    private fun lockBackgroundFocus() {
+        val root = findViewById<ViewGroup>(R.id.rootContainer)
+        if (root.descendantFocusability != ViewGroup.FOCUS_BLOCK_DESCENDANTS) {
+            focusBeforeOverlay = currentFocus
+            root.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        }
+    }
+
+    private fun unlockBackgroundFocus() {
+        val root = findViewById<ViewGroup>(R.id.rootContainer)
+        root.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        val target = focusBeforeOverlay?.takeIf { it.isAttachedToWindow && it.isShown } ?: btnDiscover
+        focusBeforeOverlay = null
+        target.requestFocus()
     }
 
     // ------------------------------------------------------------------
@@ -2272,6 +2328,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun openAllAppsDrawer() {
         closeHdmiBar()
+        lockBackgroundFocus()
         appsDrawerOverlay.removeAllViews()
 
         val dim = View(this).apply {
@@ -2470,6 +2527,21 @@ class MainActivity : AppCompatActivity() {
             grid.addView(itemCol)
         }
 
+        val cells = (0 until grid.childCount).map { grid.getChildAt(it) }
+        cells.forEach { it.id = View.generateViewId() }
+        cells.forEachIndexed { i, cell ->
+            val col = i % 3
+            cell.nextFocusLeftId = if (col > 0) cells[i - 1].id else cell.id
+            cell.nextFocusRightId = if (col < 2 && i < cells.lastIndex) cells[i + 1].id else cell.id
+            cell.nextFocusUpId = if (i >= 3) cells[i - 3].id else cell.id
+            // Última linha incompleta: desce para o último item.
+            cell.nextFocusDownId = when {
+                i + 3 <= cells.lastIndex -> cells[i + 3].id
+                i / 3 < cells.lastIndex / 3 -> cells.last().id
+                else -> cell.id
+            }
+        }
+
         scroll.addView(grid)
         panel.addView(scroll)
         appsDrawerOverlay.addView(panel)
@@ -2487,10 +2559,11 @@ class MainActivity : AppCompatActivity() {
         if (appsDrawerOverlay.visibility != View.VISIBLE) return
         appsDrawerOverlay.visibility = View.GONE
         appsDrawerOverlay.removeAllViews()
+        unlockBackgroundFocus()
     }
 
     // ------------------------------------------------------------------
-    // BARRA FLUTUANTE INFERIOR "ENTRADAS HDMI"
+    // LISTA SUSPENSA DE ENTRADAS HDMI
     // ------------------------------------------------------------------
 
     private fun toggleHdmiBar() {
@@ -2501,121 +2574,107 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private data class HdmiInput(val name: String, val inputId: String?, val port: Int)
+
+    /** Entradas informadas pela TV; se não houver, HDMI 1 a 4. */
+    private fun getHdmiInputs(): List<HdmiInput> {
+        val found = try {
+            (getSystemService(Context.TV_INPUT_SERVICE) as? TvInputManager)?.tvInputList.orEmpty()
+                .filter { it.type == TvInputInfo.TYPE_HDMI && it.isPassthroughInput && it.parentId == null }
+                .sortedBy { it.id }
+                .mapIndexed { i, info ->
+                    val name = info.loadLabel(this)?.toString().orEmpty().ifBlank { "HDMI ${i + 1}" }
+                    HdmiInput(name, info.id, i + 1)
+                }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        return found.ifEmpty { (1..4).map { HdmiInput("HDMI $it", null, it) } }
+    }
+
     private fun openHdmiBar() {
         closeAppsDrawer()
+        val anchor = utilityViews["hdmi"] ?: return
+        lockBackgroundFocus()
+        focusBeforeOverlay = anchor
         hdmiBarOverlay.removeAllViews()
 
-        val dim = View(this).apply {
+        hdmiBarOverlay.addView(View(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(Color.parseColor("#66040F14"))
             setOnClickListener { closeHdmiBar() }
-        }
-        hdmiBarOverlay.addView(dim)
-
-        val barContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(24), dp(18), dp(24), dp(22))
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM
-            )
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#EE0B2A32"), Color.parseColor("#FA05151C"))
-            ).apply {
-            }
-            translationY = dp(180).toFloat()
-        }
-
-        barContainer.addView(TextView(this).apply {
-            text = "ENTRADAS HDMI"
-            setTextColor(Color.parseColor("#B8D8D8"))
-            textSize = 11.5f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            letterSpacing = 0.12f
-            setPadding(0, 0, 0, dp(14))
         })
 
-        val inputs = listOf(
-            Triple(1, "HDMI 1", "hdmi"),
-            Triple(2, "HDMI 2", "hdmi"),
-            Triple(3, "HDMI 3", "hdmi"),
-            Triple(4, "HDMI 4", "hdmi")
-        )
+        val menuW = dp(190)
+        val anchorPos = IntArray(2).also { anchor.getLocationInWindow(it) }
+        val rootPos = IntArray(2).also { findViewById<View>(R.id.screenRoot).getLocationInWindow(it) }
+        val screenW = resources.displayMetrics.widthPixels
+        val left = (anchorPos[0] - rootPos[0] + anchor.width / 2 - menuW / 2)
+            .coerceIn(dp(8), (screenW - menuW - dp(8)).coerceAtLeast(dp(8)))
+        val top = anchorPos[1] - rootPos[1] + anchor.height + dp(6)
 
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            clipChildren = false
-            clipToPadding = false
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#FA07202A"))
+            }
         }
 
-        var firstCard: View? = null
-        inputs.forEachIndexed { idx, (port, label, iconKind) ->
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
+        val rows = getHdmiInputs().map { input ->
+            LinearLayout(this).apply {
+                id = View.generateViewId()
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 isFocusable = true
                 isFocusableInTouchMode = true
                 isClickable = true
-                setPadding(dp(16), dp(14), dp(16), dp(14))
-                layoutParams = LinearLayout.LayoutParams(dp(170), dp(86)).apply {
-                    if (idx < inputs.lastIndex) marginEnd = dp(12)
-                }
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat()
-                    setColor(Color.parseColor("#1FFFFFFF"))
-                }
-                setOnFocusChangeListener { v, hasFocus ->
-                    v.background = GradientDrawable().apply {
-                        cornerRadius = dp(14).toFloat()
-                        setColor(Color.parseColor(if (hasFocus) "#803B82F6" else "#1FFFFFFF"))
-                    }
-                    val s = if (hasFocus) 1.06f else 1.0f
-                    v.animate().scaleX(s).scaleY(s).setDuration(110).start()
-                }
+                setPadding(dp(12), 0, dp(12), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40))
+                background = makeListItemBg(focused = false)
+                setOnFocusChangeListener { v, hasFocus -> v.background = makeListItemBg(hasFocus) }
                 setOnClickListener {
                     closeHdmiBar()
-                    openHdmiInput(port)
+                    openHdmi(input)
                 }
                 addView(ImageView(this@MainActivity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { bottomMargin = dp(8) }
-                    setImageDrawable(BrandLogos.makeIcon(this@MainActivity, iconKind, 28, "#FFFFFF"))
+                    layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(10) }
+                    setImageDrawable(BrandLogos.makeIcon(this@MainActivity, "hdmi", 18, "#FFFFFF"))
                 })
                 addView(TextView(this@MainActivity).apply {
-                    text = label
+                    text = input.name
                     setTextColor(Color.WHITE)
-                    textSize = 12f
-                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                    textSize = 13f
                     maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
                 })
+                list.addView(this)
             }
-            if (idx == 0) firstCard = card
-            row.addView(card)
         }
+        linkVertically(rows)
 
-        barContainer.addView(row)
-        hdmiBarOverlay.addView(barContainer)
+        // ScrollView para TVs com muitas entradas.
+        hdmiBarOverlay.addView(ScrollView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(menuW, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+                leftMargin = left
+                topMargin = top
+                gravity = Gravity.TOP or Gravity.LEFT
+            }
+            addView(list)
+        })
         hdmiBarOverlay.visibility = View.VISIBLE
         refreshUtilityStyles()
-
-        barContainer.animate()
-            .translationY(0f)
-            .setDuration(200)
-            .setInterpolator(DecelerateInterpolator())
-            .start()
-        firstCard?.post { firstCard?.requestFocus() }
+        rows.first().post { rows.first().requestFocus() }
     }
 
     private fun closeHdmiBar() {
         if (hdmiBarOverlay.visibility != View.VISIBLE) return
         hdmiBarOverlay.visibility = View.GONE
         hdmiBarOverlay.removeAllViews()
+        unlockBackgroundFocus()
         refreshUtilityStyles()
     }
 
@@ -2625,12 +2684,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openHdmiInput(port: Int) {
-        val candidates = listOf(
-            Intent("com.sony.dtv.intent.action.HDMI_$port"),
-            Intent(Intent.ACTION_VIEW).apply {
-                data = Uri.parse("content://android.media.tv/passthrough/com.sony.dtv.sc.inputservice/.TvInputService/HW$port")
-            }
-        )
+        openHdmi(getHdmiInputs().firstOrNull { it.port == port } ?: HdmiInput("HDMI $port", null, port))
+    }
+
+    private fun openHdmi(input: HdmiInput) {
+        val ids = input.inputId?.let { listOf(it) }
+            ?: listOf("com.sony.dtv.sc.inputservice/.TvInputService/HW${input.port}")
+        val candidates = ids.map { Intent(Intent.ACTION_VIEW, TvContract.buildChannelUriForPassthroughInput(it)) } +
+            Intent("com.sony.dtv.intent.action.HDMI_${input.port}")
         for (intent in candidates) {
             try {
                 startActivity(intent)
@@ -2639,7 +2700,7 @@ class MainActivity : AppCompatActivity() {
                 // tenta próxima opção
             }
         }
-        showToast("Use o botão Input da TV para abrir HDMI $port")
+        showToast("Use o botão Input da TV para abrir ${input.name}")
     }
 
     // ------------------------------------------------------------------
@@ -2814,6 +2875,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 return true
             } else if (event.action == KeyEvent.ACTION_UP) {
+                // Soltura sem o "pressionar" correspondente (ex.: tecla iniciada em outro app).
+                if (appsKeyDownTime == 0L || event.downTime != appsKeyDownTime) return true
                 val heldMs = event.eventTime - appsKeyDownTime
                 if (!appsKeyLongTriggered) {
                     if (heldMs >= longPressThresholdMs) {
@@ -2859,7 +2922,7 @@ class MainActivity : AppCompatActivity() {
             isRecentsMode -> exitRecentsMode()
             activeTab == "football" -> toggleFootballView()
             // Como é a tela inicial (HOME), mantém o usuário na launcher.
-            else -> btnTrending.requestFocus()
+            else -> btnDiscover.requestFocus()
         }
     }
 
