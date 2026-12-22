@@ -1,0 +1,2982 @@
+package com.joao.bravialauncher
+
+import android.Manifest
+import android.app.ActivityManager
+import android.app.AlertDialog
+import android.app.Dialog
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.media.tv.TvContract
+import android.media.tv.TvInputInfo
+import android.media.tv.TvInputManager
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.view.Window
+import android.view.animation.DecelerateInterpolator
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.GridLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
+
+class MainActivity : AppCompatActivity() {
+
+    // --- Views principais ---
+    private lateinit var bgBaseGradient: View
+    private lateinit var bgBlurView: ImageView
+    private lateinit var bgScrim: View
+
+    private lateinit var btnDiscover: Button
+    private lateinit var btnTrending: Button
+    private lateinit var btnWatchLater: LinearLayout
+    private lateinit var watchLaterIcon: ImageView
+    private lateinit var watchLaterLabel: TextView
+    private lateinit var utilitiesBar: LinearLayout
+
+    private lateinit var weatherTemp: TextView
+    private lateinit var weatherCondition: TextView
+    private lateinit var weatherMeta: TextView
+    private lateinit var flamengoHost: LinearLayout
+
+    private lateinit var sectionTitle: TextView
+    private lateinit var sectionSubtitle: TextView
+    private lateinit var contentScroll: HorizontalScrollView
+    private lateinit var contentContainer: LinearLayout
+    private lateinit var footballScroll: ScrollView
+    private lateinit var footballGrid: GridLayout
+
+    private lateinit var dockSection: LinearLayout
+    private lateinit var dockLabel: TextView
+    private lateinit var dockHint: TextView
+    private lateinit var dockScroll: HorizontalScrollView
+    private lateinit var dockContainer: LinearLayout
+
+    private lateinit var voiceBanner: LinearLayout
+    private lateinit var voiceDot: View
+    private lateinit var voiceStatusText: TextView
+
+    private lateinit var appsDrawerOverlay: FrameLayout
+    private lateinit var hdmiBarOverlay: FrameLayout
+
+    // --- Widget compacto do Flamengo ---
+    private var flamengoCard: LinearLayout? = null
+    private var flamengoLeagueText: TextView? = null
+    private var flamengoHomeLogo: ImageView? = null
+    private var flamengoAwayLogo: ImageView? = null
+    private var flamengoHomeName: TextView? = null
+    private var flamengoAwayName: TextView? = null
+    private var flamengoCenterText: TextView? = null
+    private var flamengoMetaText: TextView? = null
+    private var flamengoBadgeRow: LinearLayout? = null
+
+    // --- Utilidades ---
+    private val utilityViews = mutableMapOf<String, FrameLayout>()
+    private val utilityIcons = mutableMapOf<String, ImageView>()
+
+    // --- Estado ---
+    private var activeTab = "discover" // trending | discover | watch_later | football
+    private var previousContentTab = "discover"
+
+    // Overlays (gaveta de apps e lista HDMI)
+    private var focusBeforeOverlay: View? = null
+    private var discoverPage = 1
+    private val discoverItems = mutableListOf<MediaItem>()
+    private var trendingPage = 1
+    private val trendingItems = mutableListOf<MediaItem>()
+    private var isLoadingMedia = false
+    private var bgRequestedUrl: String? = null
+    private val providerCache = mutableMapOf<String, String>()
+
+    // Dock / organização / multitarefas
+    private val recentPackages = mutableListOf<String>()
+    private var isRecentsMode = false
+    private var isReorderMode = false
+    private var reorderingPackage: String? = null
+
+    // Futebol
+    private val footballMatches = mutableListOf<FootballMatch>()
+    private var flamengoPollingJob: Job? = null
+    private var currentFlamengoLive: FlamengoLiveState? = null
+    private val apiFootballKey = "71556f5814154987381778c2767147ec"
+
+    // Voz
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var isListeningVoice = false
+    private var micPulseJob: Job? = null
+
+    // Detecção confiável de clique curto vs long press na tecla Apps
+    private var appsKeyDownTime = 0L
+    private var appsKeyLongTriggered = false
+    private val longPressThresholdMs = 550L
+
+    // Armazenamento
+    private val prefs by lazy { getSharedPreferences("bravia_launcher_prefs", Context.MODE_PRIVATE) }
+    private val watchLaterStore by lazy { WatchLaterStore(prefs) }
+
+    private val defaultPinnedPackages = listOf(
+        "com.globo.globotv",
+        "com.disney.disneyplus",
+        "com.claro.tvmais",
+        "io.gh.reisxd.tizentube.cobalt",
+        "com.google.android.youtube.tv"
+    )
+
+    private val recordAudioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            beginSpeechRecognition()
+        } else {
+            showToast("Permissão de microfone negada. Ative para usar comandos de voz.")
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // CICLO DE VIDA
+    // ------------------------------------------------------------------
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        bindViews()
+        setupBackgroundTheme()
+        loadRecentPackages()
+        setupTopNavigation()
+        setupUtilityBar()
+        setupFlamengoWidget()
+        setupVoiceBanner()
+        showCachedWeather()
+        rebuildDock()
+
+        loadWeather()
+        showHome()
+
+        addOnNewIntentListener { handleLauncherIntent(it) }
+        handleLauncherIntent(intent)
+    }
+
+    private fun handleLauncherIntent(i: Intent) {
+        if (i.action == Intent.ACTION_ALL_APPS) {
+            openAllAppsDrawer()
+        } else if (i.hasCategory(Intent.CATEGORY_HOME) && !isFirstIntent) {
+            showHome()
+        }
+        isFirstIntent = false
+    }
+
+    private var isFirstIntent = true
+
+    /** Tela inicial: sempre a aba Descubra. */
+    private fun showHome() {
+        closeOverlays()
+        isReorderMode = false
+        reorderingPackage = null
+        isRecentsMode = false
+        refreshUtilityStyles()
+        rebuildDock()
+        contentScroll.scrollTo(0, 0)
+        if (discoverItems.isEmpty()) {
+            loadDiscover(reset = true, focusFirst = true)
+        } else {
+            showContentTab("discover")
+            contentContainer.post { contentContainer.getChildAt(0)?.requestFocus() }
+        }
+    }
+
+    /** Volta para uma aba de conteúdo reaproveitando o que já foi carregado. */
+    private fun showContentTab(tab: String) {
+        if (tab == "watch_later") {
+            showWatchLaterTab()
+            return
+        }
+        val items = if (tab == "trending") trendingItems else discoverItems
+        if (items.isEmpty()) {
+            if (tab == "trending") loadTrending(reset = true) else loadDiscover(reset = true)
+            return
+        }
+        exitFootballChrome()
+        activeTab = tab
+        previousContentTab = tab
+        refreshNavPills()
+        renderFlamengoWidget()
+        sectionTitle.text = if (tab == "trending") "EM ALTA (PT-BR)" else "DESCUBRA"
+        renderMediaList(items, true, tab, null)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        loadWeather()
+        loadFootballMatches(openGrid = activeTab == "football")
+        startFlamengoSmartPolling()
+        if (isRecentsMode) {
+            renderRecentsCarousel(focusFirst = false)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        flamengoPollingJob?.cancel()
+        stopVoiceListening(hideBanner = true)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        micPulseJob?.cancel()
+        try {
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {
+            // ignora
+        }
+        speechRecognizer = null
+    }
+
+    private fun bindViews() {
+        bgBaseGradient = findViewById(R.id.bgBaseGradient)
+        bgBlurView = findViewById(R.id.bgBlurView)
+        bgScrim = findViewById(R.id.bgScrim)
+
+        btnDiscover = findViewById(R.id.btnDiscover)
+        btnTrending = findViewById(R.id.btnTrending)
+        btnWatchLater = findViewById(R.id.btnWatchLater)
+        watchLaterIcon = findViewById(R.id.watchLaterIcon)
+        watchLaterLabel = findViewById(R.id.watchLaterLabel)
+        utilitiesBar = findViewById(R.id.utilitiesBar)
+
+        weatherTemp = findViewById(R.id.weatherTemp)
+        weatherCondition = findViewById(R.id.weatherCondition)
+        weatherMeta = findViewById(R.id.weatherMeta)
+        flamengoHost = findViewById(R.id.flamengoHost)
+
+        sectionTitle = findViewById(R.id.sectionTitle)
+        sectionSubtitle = findViewById(R.id.sectionSubtitle)
+        contentScroll = findViewById(R.id.contentScroll)
+        contentContainer = findViewById(R.id.contentContainer)
+        footballScroll = findViewById(R.id.footballScroll)
+        footballGrid = findViewById(R.id.footballGrid)
+
+        dockSection = findViewById(R.id.dockSection)
+        dockLabel = findViewById(R.id.dockLabel)
+        dockHint = findViewById(R.id.dockHint)
+        dockScroll = findViewById(R.id.dockScroll)
+        dockContainer = findViewById(R.id.dockContainer)
+
+        voiceBanner = findViewById(R.id.voiceBanner)
+        voiceDot = findViewById(R.id.voiceDot)
+        voiceStatusText = findViewById(R.id.voiceStatusText)
+
+        appsDrawerOverlay = findViewById(R.id.appsDrawerOverlay)
+        hdmiBarOverlay = findViewById(R.id.hdmiBarOverlay)
+    }
+
+    // ------------------------------------------------------------------
+    // FUNDO TEAL / VERDE / AZUL ESCURO + BLUR DINÂMICO
+    // ------------------------------------------------------------------
+
+    private fun setupBackgroundTheme() {
+        window.setBackgroundDrawable(ColorDrawable(Color.parseColor("#06181C")))
+
+        bgBaseGradient.background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(
+                Color.parseColor("#0B3B3F"), // teal profundo
+                Color.parseColor("#07262E"), // verde-azulado escuro
+                Color.parseColor("#061722")  // azul noturno
+            )
+        )
+
+        bgScrim.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(
+                Color.parseColor("#55061B20"),
+                Color.parseColor("#7A061A22"),
+                Color.parseColor("#CC05131B")
+            )
+        )
+    }
+
+    private fun updateBlurredBackground(posterUrl: String) {
+        if (posterUrl.isBlank()) return
+        bgRequestedUrl = posterUrl
+        val cached = TvImageCache.blurs.get(posterUrl)
+        if (cached != null) {
+            bgBlurView.setImageBitmap(cached)
+            return
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            val src = TvImageCache.posters.get(posterUrl)
+                ?: TvImageCache.fetchBitmap(posterUrl, maxSidePx = 360)?.also {
+                    TvImageCache.posters.put(posterUrl, it)
+                }
+                ?: return@launch
+            val blurred = makeBlurred(src)
+            TvImageCache.blurs.put(posterUrl, blurred)
+            withContext(Dispatchers.Main) {
+                if (bgRequestedUrl == posterUrl) {
+                    bgBlurView.setImageBitmap(blurred)
+                }
+            }
+        }
+    }
+
+    private fun makeBlurred(src: Bitmap): Bitmap {
+        val w = 64
+        val h = (64f * src.height / src.width.coerceAtLeast(1)).toInt().coerceIn(36, 128)
+        val small = Bitmap.createScaledBitmap(src, w, h, true)
+        val a = IntArray(w * h)
+        small.getPixels(a, 0, w, 0, 0, w, h)
+        if (small !== src) small.recycle()
+        val b = IntArray(w * h)
+        repeat(3) {
+            blurPass(a, b, w, h, 4, true)
+            blurPass(b, a, w, h, 4, false)
+        }
+        return Bitmap.createBitmap(a, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun blurPass(src: IntArray, dst: IntArray, w: Int, h: Int, r: Int, horizontal: Boolean) {
+        val lines = if (horizontal) h else w
+        val len = if (horizontal) w else h
+        for (line in 0 until lines) {
+            for (i in 0 until len) {
+                var sa = 0; var sr = 0; var sg = 0; var sb = 0; var n = 0
+                for (k in -r..r) {
+                    val j = (i + k).coerceIn(0, len - 1)
+                    val p = src[if (horizontal) line * w + j else j * w + line]
+                    sa += p ushr 24
+                    sr += (p shr 16) and 0xFF
+                    sg += (p shr 8) and 0xFF
+                    sb += p and 0xFF
+                    n++
+                }
+                dst[if (horizontal) line * w + i else i * w + line] =
+                    ((sa / n) shl 24) or ((sr / n) shl 16) or ((sg / n) shl 8) or (sb / n)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // NAVEGAÇÃO SUPERIOR (DESCUBRA | EM ALTA | ASSISTIR DEPOIS)
+    // ------------------------------------------------------------------
+
+    private fun setupTopNavigation() {
+        btnDiscover.setOnFocusChangeListener { _, _ -> refreshNavPills() }
+        btnTrending.setOnFocusChangeListener { _, _ -> refreshNavPills() }
+        btnWatchLater.setOnFocusChangeListener { _, _ -> refreshNavPills() }
+
+        btnDiscover.setOnClickListener {
+            closeOverlays()
+            loadDiscover(reset = true)
+        }
+        btnTrending.setOnClickListener {
+            closeOverlays()
+            loadTrending(reset = true)
+        }
+        btnWatchLater.setOnClickListener {
+            closeOverlays()
+            showWatchLaterTab()
+        }
+
+        refreshNavPills()
+    }
+
+    private fun makeNavPillBackground(active: Boolean, focused: Boolean): Drawable {
+        val pill = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(999).toFloat()
+            when {
+                focused -> {
+                    setColor(Color.parseColor("#803B82F6"))
+                }
+                active -> {
+                    setColor(Color.parseColor("#22FFFFFF"))
+                }
+                else -> {
+                    setColor(Color.TRANSPARENT)
+                }
+            }
+        }
+        if (active && !focused) {
+            val underline = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(2).toFloat()
+                setColor(Color.parseColor("#60A5FA"))
+            }
+            val layers = LayerDrawable(arrayOf<Drawable>(pill, underline))
+            layers.setLayerInset(1, dp(16), dp(31), dp(16), dp(3))
+            return layers
+        }
+        return pill
+    }
+
+    private fun applyButtonPill(btn: Button, active: Boolean) {
+        val focused = btn.isFocused
+        btn.stateListAnimator = null
+        val kind = if (btn === btnDiscover) "compass" else "trending"
+        val ic = BrandLogos.makeIcon(this, kind, 16, if (focused || active) "#FFFFFF" else "#B4CCD0")
+        ic.setBounds(0, 0, dp(16), dp(16))
+        btn.setCompoundDrawablesRelative(ic, null, null, null)
+        btn.compoundDrawablePadding = dp(6)
+        btn.background = makeNavPillBackground(active, focused)
+        btn.typeface = Typeface.create(Typeface.DEFAULT, if (active || focused) Typeface.BOLD else Typeface.NORMAL)
+        btn.setTextColor(Color.parseColor(if (focused || active) "#FFFFFF" else "#B4CCD0"))
+        val s = if (focused) 1.04f else 1.0f
+        btn.animate().scaleX(s).scaleY(s).setDuration(100).start()
+    }
+
+    private fun refreshNavPills() {
+        applyButtonPill(btnDiscover, activeTab == "discover")
+        applyButtonPill(btnTrending, activeTab == "trending")
+
+        val wlActive = activeTab == "watch_later"
+        val wlFocused = btnWatchLater.isFocused
+        btnWatchLater.background = makeNavPillBackground(wlActive, wlFocused)
+        val wlColor = if (wlActive || wlFocused) "#FFFFFF" else "#B4CCD0"
+        watchLaterLabel.setTextColor(Color.parseColor(wlColor))
+        watchLaterLabel.typeface = Typeface.create(Typeface.DEFAULT, if (wlActive || wlFocused) Typeface.BOLD else Typeface.NORMAL)
+        watchLaterIcon.setImageDrawable(
+            BrandLogos.makeIcon(
+                this,
+                "bookmark_clock",
+                sizeDp = 14,
+                colorHex = if (wlActive || wlFocused) "#60A5FA" else "#B4CCD0"
+            )
+        )
+        val s = if (wlFocused) 1.04f else 1.0f
+        btnWatchLater.animate().scaleX(s).scaleY(s).setDuration(100).start()
+
+        refreshUtilityStyles()
+    }
+
+    // ------------------------------------------------------------------
+    // BARRA DE UTILIDADES MODERNA (BOLA, MIC, RECENTS, CACHE, WIFI, HDMI, CONFIG)
+    // ------------------------------------------------------------------
+
+    private fun setupUtilityBar() {
+        utilitiesBar.removeAllViews()
+        utilityViews.clear()
+        utilityIcons.clear()
+
+        val items = listOf(
+            "football" to "Futebol",
+            "mic" to "Comando de voz",
+            "recents" to "Apps recentes",
+            "cache" to "Limpar cache",
+            "wifi" to "Wi-Fi",
+            "hdmi" to "Entradas HDMI",
+            "config" to "Configurações"
+        )
+
+        items.forEachIndexed { idx, (kind, desc) ->
+            val container = FrameLayout(this).apply {
+                contentDescription = desc
+                isFocusable = true
+                isFocusableInTouchMode = true
+                isClickable = true
+                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
+                    if (idx < items.lastIndex) marginEnd = dp(4)
+                }
+            }
+            val icon = ImageView(this).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setImageDrawable(BrandLogos.makeIcon(this@MainActivity, kind, 19, "#E2F1F3"))
+            }
+            container.addView(icon)
+
+            container.setOnFocusChangeListener { v, hasFocus ->
+                refreshUtilityStyles()
+                val s = if (hasFocus) 1.08f else 1.0f
+                v.animate().scaleX(s).scaleY(s).setDuration(100).start()
+            }
+            container.setOnClickListener {
+                when (kind) {
+                    "football" -> toggleFootballView()
+                    "mic" -> triggerVoiceCommand()
+                    "recents" -> toggleRecentsMode()
+                    "cache" -> clearAppCache()
+                    "wifi" -> startActivitySafe(Intent(Settings.ACTION_WIFI_SETTINGS))
+                    "hdmi" -> toggleHdmiBar()
+                    "config" -> startActivitySafe(Intent(Settings.ACTION_SETTINGS))
+                }
+            }
+
+            utilityViews[kind] = container
+            utilityIcons[kind] = icon
+            utilitiesBar.addView(container)
+        }
+        utilitiesBar.setPadding(dp(8), dp(3), dp(8), dp(3))
+        utilitiesBar.background = GradientDrawable().apply {
+            cornerRadius = dp(999).toFloat()
+            setColor(Color.parseColor("#14FFFFFF"))
+        }
+        refreshUtilityStyles()
+    }
+
+    private fun refreshUtilityStyles() {
+        utilityViews.forEach { (kind, view) ->
+            val focused = view.isFocused
+            val active = when (kind) {
+                "football" -> activeTab == "football"
+                "mic" -> isListeningVoice
+                "recents" -> isRecentsMode
+                "hdmi" -> hdmiBarOverlay.visibility == View.VISIBLE
+                else -> false
+            }
+            val isMicListening = kind == "mic" && isListeningVoice
+            val strokeColor = when {
+                isMicListening -> "#EF4444"
+                focused -> "#60A5FA"
+                active -> "#60A5FA"
+                else -> "#00000000"
+            }
+            val fillColor = when {
+                isMicListening -> "#44EF4444"
+                focused && active -> "#993B82F6"
+                focused -> "#993B82F6"
+                active -> "#553B82F6"
+                else -> "#00000000"
+            }
+            view.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor(fillColor))
+                if (focused || active) {
+                }
+            }
+            val iconColor = when {
+                isMicListening -> "#FCA5A5"
+                active || focused -> "#FFFFFF"
+                else -> "#D5E8EB"
+            }
+            utilityIcons[kind]?.setImageDrawable(BrandLogos.makeIcon(this, kind, 19, iconColor))
+        }
+    }
+
+    private fun clearAppCache() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val freedBytes = try {
+                val sizeBefore = dirSize(cacheDir)
+                deleteChildren(cacheDir)
+                val sizeAfter = dirSize(cacheDir)
+                (sizeBefore - sizeAfter).coerceAtLeast(0L)
+            } catch (_: Exception) {
+                0L
+            }
+            withContext(Dispatchers.Main) {
+                TvImageCache.clearAll()
+                val label = when {
+                    freedBytes >= 1024L * 1024L -> String.format(Locale.US, "Cache limpo (%.1f MB)", freedBytes / (1024f * 1024f))
+                    freedBytes >= 1024L -> "Cache limpo (${freedBytes / 1024L} KB)"
+                    else -> "Cache de imagens e memória aliviado"
+                }
+                showToast(label)
+            }
+        }
+    }
+
+    private fun dirSize(file: File?): Long {
+        if (file == null || !file.exists()) return 0L
+        if (file.isFile) return file.length()
+        return file.listFiles()?.sumOf { dirSize(it) } ?: 0L
+    }
+
+    private fun deleteChildren(dir: File?) {
+        dir?.listFiles()?.forEach { child ->
+            if (child.isDirectory) deleteChildren(child)
+            child.delete()
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // WIDGET DE CLIMA (SEM DUPLICAÇÃO DO RELÓGIO)
+    // ------------------------------------------------------------------
+
+    private fun showCachedWeather() {
+        applyWeatherSnapshot(WeatherClient.getCached(prefs))
+    }
+
+    private fun loadWeather() {
+        lifecycleScope.launch {
+            val snapshot = WeatherClient.fetchAltosWeather(prefs)
+            applyWeatherSnapshot(snapshot)
+        }
+    }
+
+    private fun applyWeatherSnapshot(snapshot: WeatherSnapshot) {
+        val c = snapshot.condition
+        val icon = when {
+            c.contains("Chuv") || c == "Garoa" || c == "Tempestade" -> "🌧"
+            c.contains("Nublado") || c == "Neblina" -> "☁"
+            else -> "☀"
+        }
+        weatherTemp.text = snapshot.tempC?.let { "$icon ${it}°C" } ?: "--°C"
+        weatherCondition.text = snapshot.condition
+        weatherMeta.text = snapshot.dateLocation
+    }
+
+    // ------------------------------------------------------------------
+    // WIDGET COMPACTO E TRANSPARENTE DO FLAMENGO
+    // ------------------------------------------------------------------
+
+    private fun setupFlamengoWidget() {
+        flamengoHost.removeAllViews()
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END
+            setPadding(dp(10), dp(5), dp(10), dp(6))
+            isFocusable = false
+            isClickable = false
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            visibility = View.GONE
+        }
+
+        val leagueText = TextView(this).apply {
+            textSize = 8.5f
+            setTextColor(Color.parseColor("#B8D8D8"))
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            letterSpacing = 0.06f
+            maxLines = 1
+            gravity = Gravity.END
+            setPadding(0, 0, 0, dp(2))
+        }
+
+        fun makeLogo() = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+
+        fun makeName(alignStart: Boolean) = TextView(this).apply {
+            textSize = 10f
+            setTextColor(Color.WHITE)
+            setShadowLayer(3f, 0f, 1f, Color.BLACK)
+            maxLines = 1
+            maxWidth = dp(76)
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(4), 0, dp(4), 0)
+            gravity = if (alignStart) Gravity.START else Gravity.END
+        }
+
+        val homeLogo = makeLogo()
+        val awayLogo = makeLogo()
+        val homeName = makeName(true)
+        val awayName = makeName(false)
+        val centerText = TextView(this).apply {
+            textSize = 11.5f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setShadowLayer(3f, 0f, 1f, Color.BLACK)
+            gravity = Gravity.CENTER
+            minWidth = dp(24)
+            setPadding(dp(3), 0, dp(3), 0)
+        }
+
+        val scoreRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(homeLogo)
+            addView(homeName)
+            addView(centerText)
+            addView(awayName)
+            addView(awayLogo)
+        }
+
+        val metaText = TextView(this).apply {
+            textSize = 9.2f
+            setTextColor(Color.parseColor("#DCEEEF"))
+            setShadowLayer(3f, 0f, 1f, Color.BLACK)
+            maxLines = 1
+        }
+        val badgesRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), 0, 0, 0)
+        }
+        val bottomRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(3), 0, 0)
+            addView(metaText)
+            addView(badgesRow)
+        }
+
+        card.addView(leagueText)
+        card.addView(scoreRow)
+        card.addView(bottomRow)
+        flamengoHost.addView(card)
+
+        flamengoCard = card
+        flamengoLeagueText = leagueText
+        flamengoHomeLogo = homeLogo
+        flamengoAwayLogo = awayLogo
+        flamengoHomeName = homeName
+        flamengoAwayName = awayName
+        flamengoCenterText = centerText
+        flamengoMetaText = metaText
+        flamengoBadgeRow = badgesRow
+
+        prefs.getString("flamengo_live_cache", null)?.let { cached ->
+            currentFlamengoLive = FootballRepository.parseFlamengoLiveJson(cached)
+        }
+        renderFlamengoWidget()
+    }
+
+    private fun renderFlamengoWidget() {
+        val card = flamengoCard ?: return
+        // Dados da API com mais de 3h após o jogo são antigos: usa o jogos.json
+        val live = currentFlamengoLive?.takeIf { l ->
+            l.timestampMs == null || System.currentTimeMillis() - l.timestampMs < 3 * 60 * 60 * 1000L
+        }
+        val matchedJson = FootballRepository.findMatchingFlamengoJson(footballMatches, live)
+        val fallbackJson = if (live == null) matchedJson else null
+
+        if (live == null && fallbackJson == null) {
+            flamengoLeagueText?.text = "FLAMENGO"
+            flamengoHomeName?.text = "FLA"
+            flamengoAwayName?.text = ""
+            flamengoCenterText?.text = ""
+            flamengoAwayLogo?.visibility = View.INVISIBLE
+            flamengoMetaText?.text = "Sem jogo agendado no momento"
+            flamengoBadgeRow?.removeAllViews()
+            bindClubLogo(FootballRepository.FLAMENGO_LOGO_URL, "Flamengo", flamengoHomeLogo, sizeDp = 20)
+            card.visibility = View.VISIBLE
+            return
+        }
+
+        val homeName = live?.homeName ?: fallbackJson?.home ?: "Flamengo"
+        val awayName = live?.awayName ?: fallbackJson?.away ?: ""
+        val homeLogoUrl = live?.homeLogo?.takeIf { it.isNotBlank() } ?: fallbackJson?.homeLogo.orEmpty()
+        val awayLogoUrl = live?.awayLogo?.takeIf { it.isNotBlank() } ?: fallbackJson?.awayLogo.orEmpty()
+
+        val rawLeague = live?.leagueName?.takeIf { it.isNotBlank() }
+            ?: matchedJson?.league?.takeIf { it.isNotBlank() }
+            ?: "Flamengo"
+        val leagueInfo = BrandLogos.resolveLeague(rawLeague, matchedJson?.flag.orEmpty())
+        flamengoLeagueText?.text = if (leagueInfo.country.isNotBlank()) {
+            "${leagueInfo.displayName.uppercase(Locale("pt", "BR"))} • ${leagueInfo.country.uppercase(Locale("pt", "BR"))}"
+        } else {
+            leagueInfo.displayName.uppercase(Locale("pt", "BR"))
+        }
+
+        val showScore = live != null && (live.isLive || live.isFinished) &&
+            live.homeGoals != null && live.awayGoals != null
+
+        flamengoHomeName?.text = FootballRepository.normName(homeName).take(3).uppercase()
+        flamengoAwayName?.text = FootballRepository.normName(awayName).take(3).uppercase()
+        if (live?.isLive == true) flamengoLeagueText?.append(" • AO VIVO ${live.elapsed ?: ""}'")
+        flamengoCenterText?.text = if (showScore) "${live?.homeGoals} × ${live?.awayGoals}" else "×"
+
+        val statusOrDate = when {
+            live != null && live.isLive -> "● AO VIVO " + (live.elapsed?.let { "${it}'" } ?: live.statusShort)
+            live != null && live.isFinished -> "Encerrado"
+            live?.timestampMs != null -> FootballRepository.formatKickoff(live.timestampMs)
+            matchedJson != null -> listOf(matchedJson.date, matchedJson.time).filter { it.isNotBlank() }.joinToString(" • ")
+            else -> ""
+        }
+        val next = footballMatches.firstOrNull {
+            FootballRepository.isFlamengoMatch(it) && it.stableKey != matchedJson?.stableKey
+        }
+        flamengoMetaText?.text = if (next != null) "Próx: ${next.home} × ${next.away} • ${next.date} ${next.time}" else statusOrDate
+        flamengoMetaText?.setTextColor(
+            Color.parseColor(if (live != null && live.isLive) "#FCA5A5" else "#DCEEEF")
+        )
+
+        val badges = flamengoBadgeRow
+        badges?.removeAllViews()
+        val channels = matchedJson?.channels?.filter { it.isNotBlank() }.orEmpty()
+        if (channels.isNotEmpty()) {
+            channels.take(2).forEach { badges?.addView(BrandLogos.createChannelLogoView(this, it, compact = true)) }
+        } else {
+            badges?.addView(BrandLogos.createChannelLogoView(this, "A confirmar", compact = true))
+        }
+
+        bindClubLogo(homeLogoUrl, homeName, flamengoHomeLogo, sizeDp = 20)
+        bindClubLogo(awayLogoUrl, awayName, flamengoAwayLogo, sizeDp = 20)
+        card.visibility = View.VISIBLE
+    }
+
+    // ------------------------------------------------------------------
+    // FUTEBOL (DADOS, ESCUDOS, LOGOS DE LIGAS E EMISSORAS)
+    // ------------------------------------------------------------------
+
+    private fun toggleFootballView() {
+        closeOverlays()
+        if (activeTab == "football") {
+            showContentTab(previousContentTab)
+            rebuildDock()
+            return
+        }
+        previousContentTab = activeTab
+        activeTab = "football"
+        isRecentsMode = false
+        isReorderMode = false
+        refreshNavPills()
+        renderFlamengoWidget()
+        dockSection.visibility = View.GONE
+        contentScroll.visibility = View.GONE
+        footballScroll.visibility = View.VISIBLE
+
+        if (footballMatches.isNotEmpty()) {
+            renderFootballGrid()
+        } else {
+            sectionTitle.text = "FUTEBOL"
+            sectionSubtitle.visibility = View.GONE
+            sectionSubtitle.text = "Carregando jogos do dia..."
+        }
+        loadFootballMatches(openGrid = true)
+    }
+
+    private fun exitFootballChrome() {
+        footballScroll.visibility = View.GONE
+        contentScroll.visibility = View.VISIBLE
+        dockSection.visibility = View.VISIBLE
+    }
+
+    private fun loadFootballMatches(openGrid: Boolean) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            var loadedRaw: String? = null
+            try {
+                val raw = TvImageCache.fetchText(FootballRepository.MATCHES_URL, timeoutMs = 8000)
+                prefs.edit().putString("cached_jogos_json", raw).apply()
+                loadedRaw = raw
+            } catch (_: Exception) {
+                loadedRaw = prefs.getString("cached_jogos_json", null)
+            }
+
+            if (loadedRaw.isNullOrBlank()) {
+                if (openGrid) {
+                    withContext(Dispatchers.Main) {
+                        if (activeTab == "football") {
+                            renderFootballEmpty("Sem conexão para carregar os jogos de hoje.")
+                        }
+                    }
+                }
+                return@launch
+            }
+
+            val parsed = try {
+                FootballRepository.parseJogosJson(loadedRaw)
+            } catch (_: Exception) {
+                emptyList()
+            }
+
+            withContext(Dispatchers.Main) {
+                footballMatches.clear()
+                footballMatches.addAll(parsed)
+                if (openGrid && activeTab == "football") {
+                    renderFootballGrid()
+                } else {
+                    renderFlamengoWidget()
+                }
+            }
+        }
+    }
+
+    private fun startFlamengoSmartPolling() {
+        flamengoPollingJob?.cancel()
+        flamengoPollingJob = lifecycleScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                val now = System.currentTimeMillis()
+                val dayKey = FootballRepository.todayKeyBr(now)
+                val savedDay = prefs.getString("flamengo_api_day", "")
+                val countToday = if (savedDay == dayKey) prefs.getInt("flamengo_api_count", 0) else 0
+                val lastFetch = prefs.getLong("flamengo_api_last_fetch", 0L)
+
+                val live = currentFlamengoLive
+                val ts = live?.timestampMs
+                val threeH = 3 * 60 * 60 * 1000L
+                val isLiveMatch = live?.isLive == true
+                val isFinished = live?.isFinished == true
+                val nearKickoff = ts != null && kotlin.math.abs(ts - now) <= 30 * 60 * 1000L && !isFinished
+                val soonBefore = ts != null && ts > now && (ts - now) <= threeH
+                val recentAfter = ts != null && ts <= now && (now - ts) <= threeH
+                val stale = ts != null && (now - ts) > threeH
+
+                val useTodayQuery = isLiveMatch || soonBefore || recentAfter
+                val minIntervalMs = when {
+                    isLiveMatch -> 3 * 60 * 1000L
+                    nearKickoff -> 5 * 60 * 1000L
+                    (soonBefore || recentAfter) && isFinished -> 60 * 60 * 1000L
+                    soonBefore || recentAfter -> 30 * 60 * 1000L
+                    stale -> 30 * 60 * 1000L
+                    else -> 12 * 60 * 60 * 1000L
+                }
+
+                if (((now - lastFetch) >= minIntervalMs || savedDay != dayKey) && countToday < 95) {
+                    val fresh = FootballRepository.fetchFlamengoFromApi(
+                        prefs = prefs,
+                        apiFootballKey = apiFootballKey,
+                        dayKey = dayKey,
+                        currentCount = countToday,
+                        nowMs = now,
+                        useTodayQuery = useTodayQuery
+                    )
+                    if (fresh != null) {
+                        currentFlamengoLive = fresh
+                        prefs.edit().putString("flamengo_live_cache", fresh.toJson()).apply()
+                        withContext(Dispatchers.Main) {
+                            if (activeTab == "football") {
+                                renderFootballGrid()
+                            } else {
+                                renderFlamengoWidget()
+                            }
+                        }
+                    }
+                }
+                delay(60_000L)
+            }
+        }
+    }
+
+    private fun renderFootballEmpty(message: String) {
+        footballGrid.removeAllViews()
+        sectionTitle.text = "FUTEBOL"
+        sectionSubtitle.visibility = View.GONE
+        footballGrid.columnCount = 1
+        footballGrid.addView(TextView(this).apply {
+            text = message
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 14f
+            setPadding(dp(12), dp(24), dp(12), dp(12))
+        })
+    }
+
+    private fun renderFootballGrid() {
+        activeTab = "football"
+        val hadFocus = footballGrid.hasFocus()
+        val firstRender = footballGrid.childCount == 0
+        refreshNavPills()
+        renderFlamengoWidget()
+        dockSection.visibility = View.GONE
+        contentScroll.visibility = View.GONE
+        footballScroll.visibility = View.VISIBLE
+
+        if (footballMatches.isEmpty()) {
+            renderFootballEmpty("Nenhum jogo disponível no momento.")
+            return
+        }
+
+        val upcoming = footballMatches.filterNot { FootballRepository.isPastMatch(it) }
+        if (upcoming.isEmpty()) {
+            sectionTitle.text = "FUTEBOL"
+            renderFootballEmpty("Agenda desatualizada: ainda não há jogos de hoje.")
+            return
+        }
+        val todayList = upcoming.filter { FootballRepository.isMatchToday(it) != false }
+        val showDate: Boolean
+        val listToShow: List<FootballMatch>
+        if (todayList.isNotEmpty()) {
+            listToShow = todayList
+            showDate = false
+            sectionTitle.text = "JOGOS DE HOJE (${todayList.size})"
+            sectionSubtitle.visibility = View.GONE
+            sectionSubtitle.text = ""
+        } else {
+            listToShow = upcoming.take(24)
+            showDate = true
+            sectionTitle.text = "FUTEBOL • PRÓXIMOS JOGOS"
+            sectionSubtitle.visibility = View.GONE
+            sectionSubtitle.text = "Sem jogos marcados para hoje • Exibindo agenda próxima"
+        }
+
+        val ordered = listToShow.sortedWith(
+            compareByDescending<FootballMatch> { FootballRepository.isFlamengoMatch(it) }.thenBy { it.time }
+        )
+        val matchedFla = FootballRepository.findMatchingFlamengoJson(footballMatches, currentFlamengoLive)
+
+        footballGrid.removeAllViews()
+
+        val dm = resources.displayMetrics
+        val widthDp = dm.widthPixels / dm.density
+        val cols = when {
+            widthDp >= 900f -> 4
+            widthDp >= 640f -> 2
+            else -> 1
+        }
+        footballGrid.columnCount = cols
+        val gap = dp(12)
+        // Desconta paddings laterais de rootContainer (56dp) e footballGrid (12dp) + margens internas
+        val availPx = (dm.widthPixels - dp(68)).coerceAtLeast(dp(300))
+        val cardW = ((availPx - gap * cols) / cols).coerceAtLeast(dp(200))
+
+        ordered.forEach { match ->
+            val live = if (matchedFla != null && match.stableKey == matchedFla.stableKey) currentFlamengoLive else null
+            footballGrid.addView(buildFootballCard(match, live, FootballRepository.isFlamengoMatch(match), cardW, gap, showDate))
+        }
+
+        if (hadFocus || firstRender) footballGrid.post { footballGrid.getChildAt(0)?.requestFocus() }
+    }
+
+    private fun makeMatchCardBg(isFla: Boolean, focused: Boolean): GradientDrawable =
+        GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(
+                Color.parseColor(if (focused) "#F22563EB" else if (isFla) "#D9111F3D" else "#D90B242B"),
+                Color.parseColor(if (focused) "#F21E3A8A" else if (isFla) "#D90B152B" else "#D9081921")
+            )
+        ).apply {
+            cornerRadius = dp(16).toFloat()
+            val strokeW = if (focused) dp(2) else dp(1)
+            val strokeColor = when {
+                focused -> "#60A5FA"
+                isFla -> "#883B82F6"
+                else -> "#2EFFFFFF"
+            }
+        }
+
+    private fun buildFootballCard(
+        match: FootballMatch,
+        live: FlamengoLiveState?,
+        isFla: Boolean,
+        cardW: Int,
+        gap: Int,
+        showDate: Boolean
+    ): View {
+        val radiusPx = dp(16).toFloat()
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(11), dp(14), dp(12))
+            isFocusable = true
+            isFocusableInTouchMode = true
+            clipToOutline = true
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+                }
+            }
+            background = makeMatchCardBg(isFla, focused = false)
+            layoutParams = GridLayout.LayoutParams().apply {
+                width = cardW
+                height = ViewGroup.LayoutParams.WRAP_CONTENT
+                setMargins(gap / 2, gap / 2, gap / 2, gap / 2)
+            }
+            setOnFocusChangeListener { v, hasFocus ->
+                v.background = makeMatchCardBg(isFla, focused = hasFocus)
+                val s = if (hasFocus) 1.035f else 1.0f
+                v.animate().scaleX(s).scaleY(s).setDuration(110).start()
+            }
+        }
+
+        // Topo esquerdo: logo oficial da liga + nome/país
+        val leagueInfo = BrandLogos.resolveLeague(match.league, match.flag)
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val leagueLogoView = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply {
+                marginEnd = dp(8)
+            }
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            val fallback = BrandLogos.makeLeagueFallbackDrawable(this@MainActivity, leagueInfo, 22)
+            setImageDrawable(fallback)
+            val leagueUrl = match.leagueLogo.ifBlank { live?.leagueLogo.orEmpty() }.ifBlank { leagueInfo.logoUrl }
+            if (leagueUrl.isNotBlank()) {
+                bindRemoteImage(leagueUrl, this, maxSidePx = 128)
+            }
+        }
+        val leagueTextCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            addView(TextView(this@MainActivity).apply {
+                text = leagueInfo.displayName
+                setTextColor(Color.WHITE)
+                textSize = 11f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                includeFontPadding = false
+            })
+            val sub = buildString {
+                if (leagueInfo.country.isNotBlank()) append(leagueInfo.country)
+                if (showDate && match.date.isNotBlank()) {
+                    if (isNotEmpty()) append(" • ")
+                    append(match.date)
+                }
+            }
+            if (sub.isNotBlank()) {
+                addView(TextView(this@MainActivity).apply {
+                    text = sub
+                    setTextColor(Color.parseColor("#9CC2C7"))
+                    textSize = 9.5f
+                    maxLines = 1
+                    includeFontPadding = false
+                })
+            }
+        }
+        headerRow.addView(leagueLogoView)
+        headerRow.addView(leagueTextCol)
+        if (isFla) {
+            headerRow.addView(TextView(this).apply {
+                text = "MENGO"
+                textSize = 8.5f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                setTextColor(Color.parseColor("#FCA5A5"))
+                setPadding(dp(7), dp(2), dp(7), dp(2))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(999).toFloat()
+                    setColor(Color.parseColor("#33EF4444"))
+                }
+            })
+        }
+        card.addView(headerRow)
+
+        // Linha divisória sutil
+        card.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply {
+                topMargin = dp(8)
+                bottomMargin = dp(10)
+            }
+            setBackgroundColor(Color.parseColor("#18FFFFFF"))
+        })
+
+        // Centro: escudos reais dos clubes + horário ou placar/status ao vivo
+        val showScore = live != null && (live.isLive || live.isFinished) &&
+            live.homeGoals != null && live.awayGoals != null
+        val centerMain = if (showScore) "${live?.homeGoals} × ${live?.awayGoals}" else match.time.ifBlank { "--:--" }
+        val statusText = when {
+            live != null && live.isLive -> "● AO VIVO " + (live.elapsed?.let { "${it}'" } ?: live.statusShort)
+            live != null && live.isFinished -> "ENCERRADO"
+            else -> if (!showDate && match.date.isNotBlank()) match.date else ""
+        }
+
+        fun makeTeamBox(teamName: String, logoUrl: String): LinearLayout {
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val crest = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }
+            bindClubLogo(logoUrl, teamName, crest, sizeDp = 36)
+            val label = TextView(this).apply {
+                text = teamName
+                setTextColor(Color.WHITE)
+                textSize = 11f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                maxLines = 2
+                setLines(2)
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(2), dp(6), dp(2), 0)
+            }
+            box.addView(crest)
+            box.addView(label)
+            return box
+        }
+
+        val homeLogoFallback = if (live != null && FootballRepository.normName(live.homeName).contains("flamengo")) live.homeLogo else ""
+        val awayLogoFallback = if (live != null && FootballRepository.normName(live.awayName).contains("flamengo")) live.awayLogo else ""
+
+        val centerCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(18)
+                marginStart = dp(6)
+                marginEnd = dp(6)
+            }
+            addView(TextView(this@MainActivity).apply {
+                text = centerMain
+                setTextColor(Color.WHITE)
+                textSize = 17f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                minWidth = dp(58)
+            })
+            if (statusText.isNotBlank()) {
+                addView(TextView(this@MainActivity).apply {
+                    text = statusText
+                    setTextColor(
+                        Color.parseColor(
+                            when {
+                                live != null && live.isLive -> "#FCA5A5"
+                                live != null && live.isFinished -> "#94A3B8"
+                                else -> "#7DD3C8"
+                            }
+                        )
+                    )
+                    textSize = 9.5f
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                })
+            }
+        }
+
+        val teamsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(makeTeamBox(match.home, match.homeLogo.ifBlank { homeLogoFallback }))
+            addView(centerCol)
+            addView(makeTeamBox(match.away, match.awayLogo.ifBlank { awayLogoFallback }))
+        }
+        card.addView(teamsRow)
+
+        // Base: logos oficiais das emissoras/canais de transmissão
+        val channelsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(8)
+            }
+        }
+        val channels = match.channels.filter { it.isNotBlank() }
+        if (channels.isEmpty()) {
+            channelsRow.addView(BrandLogos.createChannelLogoView(this, "A confirmar"))
+        } else {
+            channels.take(3).forEach { channelsRow.addView(BrandLogos.createChannelLogoView(this, it)) }
+        }
+        card.addView(channelsRow)
+
+        if (match.hasYouTube) {
+            card.addView(TextView(this).apply {
+                text = listOfNotNull("▶ YouTube", match.youtubeBroadcaster).joinToString(" • ")
+                setTextColor(Color.parseColor("#FCA5A5"))
+                textSize = 9.5f
+                gravity = Gravity.CENTER
+                setPadding(0, dp(6), 0, 0)
+            })
+            card.setOnClickListener {
+                if (!ExternalApps.openYouTube(this, match)) {
+                    showToast("Não foi possível abrir a transmissão no YouTube")
+                }
+            }
+        }
+
+        return card
+    }
+
+    private fun bindRemoteImage(url: String, target: ImageView, maxSidePx: Int = 128) {
+        target.tag = url
+        val cached = TvImageCache.logos.get(url)
+        if (cached != null) {
+            target.setImageBitmap(cached)
+            return
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            val bmp = TvImageCache.fetchBitmap(url, maxSidePx = maxSidePx) ?: return@launch
+            TvImageCache.logos.put(url, bmp)
+            withContext(Dispatchers.Main) {
+                if (target.tag == url) {
+                    target.setImageBitmap(bmp)
+                }
+            }
+        }
+    }
+
+    private fun bindClubLogo(directUrl: String, teamName: String, target: ImageView?, sizeDp: Int) {
+        val view = target ?: return
+        if (teamName.isBlank() && directUrl.isBlank()) {
+            view.visibility = View.INVISIBLE
+            return
+        }
+        view.visibility = View.VISIBLE
+
+        val preferredUrl = directUrl.ifBlank { FootballRepository.presetLogoFor(teamName).orEmpty() }
+        if (preferredUrl.isNotBlank()) {
+            view.tag = preferredUrl
+            val cached = TvImageCache.logos.get(preferredUrl)
+            if (cached != null) {
+                view.setImageBitmap(cached)
+                return
+            }
+            view.setImageBitmap(BrandLogos.makeShieldPlaceholder(this, sizeDp))
+            lifecycleScope.launch(Dispatchers.IO) {
+                val bmp = TvImageCache.fetchBitmap(preferredUrl, maxSidePx = 160)
+                if (bmp != null) {
+                    TvImageCache.logos.put(preferredUrl, bmp)
+                    withContext(Dispatchers.Main) {
+                        if (view.tag == preferredUrl) view.setImageBitmap(bmp)
+                    }
+                } else {
+                    // Fallback para busca real caso a URL direta falhe
+                    val resolved = FootballRepository.resolveBadgeUrl(prefs, apiFootballKey, teamName)
+                    if (!resolved.isNullOrBlank() && resolved != preferredUrl) {
+                        val fallbackBmp = TvImageCache.fetchBitmap(resolved, maxSidePx = 160) ?: return@launch
+                        TvImageCache.logos.put(resolved, fallbackBmp)
+                        withContext(Dispatchers.Main) {
+                            if (view.tag == preferredUrl) view.setImageBitmap(fallbackBmp)
+                        }
+                    }
+                }
+            }
+            return
+        }
+
+        val token = "club_${FootballRepository.normName(teamName)}"
+        view.tag = token
+        view.setImageBitmap(BrandLogos.makeShieldPlaceholder(this, sizeDp))
+        lifecycleScope.launch(Dispatchers.IO) {
+            val resolved = FootballRepository.resolveBadgeUrl(prefs, apiFootballKey, teamName) ?: return@launch
+            val cached = TvImageCache.logos.get(resolved)
+            val bmp = cached ?: TvImageCache.fetchBitmap(resolved, maxSidePx = 160)?.also {
+                TvImageCache.logos.put(resolved, it)
+            } ?: return@launch
+            withContext(Dispatchers.Main) {
+                if (view.tag == token) view.setImageBitmap(bmp)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // FILMES, SÉRIES E "ASSISTIR DEPOIS"
+    // ------------------------------------------------------------------
+
+    private fun loadTrending(reset: Boolean = true) {
+        exitFootballChrome()
+        if (isLoadingMedia && activeTab == "trending" && !reset) return
+        activeTab = "trending"
+        previousContentTab = "trending"
+        refreshNavPills()
+        renderFlamengoWidget()
+        sectionTitle.text = "EM ALTA (PT-BR)"
+        sectionSubtitle.visibility = View.GONE
+        sectionSubtitle.text = "OK: Trailer ou Assistir Depois"
+
+        val focusIndex: Int? = if (reset) null else (trendingItems.size - 1).coerceAtLeast(0)
+        if (reset) {
+            trendingPage = 1
+            trendingItems.clear()
+        }
+        isLoadingMedia = true
+        lifecycleScope.launch {
+            var errorMsg: String? = null
+            try {
+                val fetched = TmdbClient.fetchTrending(trendingPage)
+                val existingIds = trendingItems.map { it.id }.toSet()
+                val added = fetched.filter { it.id !in existingIds }
+                trendingItems.addAll(added)
+                if (!reset && added.isEmpty()) showToast("Sem mais títulos novos em Em Alta")
+            } catch (e: Exception) {
+                errorMsg = "Erro TMDB: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                isLoadingMedia = false
+                if (activeTab == "trending") {
+                    if (trendingItems.isEmpty() && errorMsg != null) {
+                        contentContainer.removeAllViews()
+                        addInfoCard(errorMsg)
+                    } else {
+                        renderMediaList(
+                            items = trendingItems,
+                            showLoadMore = trendingItems.isNotEmpty(),
+                            mode = "trending",
+                            focusIndex = focusIndex
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun loadDiscover(reset: Boolean = false, focusFirst: Boolean = false) {
+        exitFootballChrome()
+        if (isLoadingMedia && activeTab == "discover" && !reset) return
+        activeTab = "discover"
+        previousContentTab = "discover"
+        refreshNavPills()
+        renderFlamengoWidget()
+        sectionTitle.text = "DESCUBRA"
+        sectionSubtitle.visibility = View.GONE
+        sectionSubtitle.text = "OK: Trailer ou Assistir Depois"
+
+        val focusIndex: Int? = when {
+            focusFirst -> 0
+            reset -> null
+            else -> (discoverItems.size - 1).coerceAtLeast(0)
+        }
+        if (reset) {
+            discoverPage = 1
+            discoverItems.clear()
+        }
+        isLoadingMedia = true
+        lifecycleScope.launch {
+            var errorMsg: String? = null
+            try {
+                val fetched = TmdbClient.fetchDiscover(discoverPage)
+                val existingIds = discoverItems.map { it.id }.toSet()
+                val added = fetched.filter { it.id !in existingIds }
+                discoverItems.addAll(added)
+                if (!reset && added.isEmpty()) showToast("Sem mais títulos novos em Descubra")
+            } catch (e: Exception) {
+                errorMsg = "Erro TMDB: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                isLoadingMedia = false
+                if (activeTab == "discover") {
+                    if (discoverItems.isEmpty() && errorMsg != null) {
+                        contentContainer.removeAllViews()
+                        addInfoCard(errorMsg)
+                    } else {
+                        renderMediaList(
+                            items = discoverItems,
+                            showLoadMore = discoverItems.isNotEmpty(),
+                            mode = "discover",
+                            focusIndex = focusIndex
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showWatchLaterTab() {
+        exitFootballChrome()
+        activeTab = "watch_later"
+        previousContentTab = "watch_later"
+        refreshNavPills()
+        renderFlamengoWidget()
+
+        val saved = watchLaterStore.getAll()
+        sectionTitle.text = "ASSISTIR DEPOIS (${saved.size})"
+        sectionSubtitle.visibility = View.GONE
+        sectionSubtitle.text = if (saved.isNotEmpty()) {
+            "OK: abrir trailer • Segurar OK ou MENU: marcar como assistido"
+        } else {
+            "Clique em um filme ou série em Em Alta ou Descubra para salvar aqui"
+        }
+        renderMediaList(items = saved, showLoadMore = false, mode = "watch_later", focusIndex = 0)
+    }
+
+    private fun renderMediaList(
+        items: List<MediaItem>,
+        showLoadMore: Boolean,
+        mode: String,
+        focusIndex: Int?
+    ) {
+        contentContainer.removeAllViews()
+        if (items.isEmpty()) {
+            val msg = if (mode == "watch_later") {
+                "Sua lista 'Assistir Depois' está vazia.\nEm Descubra ou Em Alta, clique em um título e escolha ⊕ Assistir Depois."
+            } else {
+                "Sem indicações no momento. Verifique sua conexão."
+            }
+            addInfoCard(msg)
+            return
+        }
+
+        items.firstOrNull()?.posterUrl?.takeIf { it.isNotBlank() }?.let { updateBlurredBackground(it) }
+
+        val savedIds = watchLaterStore.getAll().map { it.id }.toSet()
+
+        items.forEach { item ->
+            val radiusPx = dp(14).toFloat()
+            val card = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(152), dp(224)).apply {
+                    rightMargin = dp(10)
+                }
+                isFocusable = true
+                isFocusableInTouchMode = true
+                clipToOutline = true
+                outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: Outline) {
+                        outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+                    }
+                }
+                setBackgroundColor(Color.parseColor("#11262C"))
+                foreground = makeCardBorder(focused = false, radiusPx = radiusPx)
+            }
+
+            val posterView = ImageView(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                tag = item.posterUrl
+            }
+            card.addView(posterView)
+
+            if (item.posterUrl.isNotEmpty()) {
+                val cached = TvImageCache.posters.get(item.posterUrl)
+                if (cached != null) {
+                    posterView.setImageBitmap(cached)
+                } else {
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        val bmp = TvImageCache.fetchBitmap(item.posterUrl, maxSidePx = 420) ?: return@launch
+                        TvImageCache.posters.put(item.posterUrl, bmp)
+                        withContext(Dispatchers.Main) {
+                            if (posterView.tag == item.posterUrl) posterView.setImageBitmap(bmp)
+                        }
+                    }
+                }
+            }
+
+            // Badge discreto no canto superior direito: salvo (nas abas principais) ou × (na aba Assistir Depois)
+            if (mode == "watch_later") {
+                val removePill = TextView(this).apply {
+                    text = "×"
+                    setTextColor(Color.parseColor("#E2F1F3"))
+                    textSize = 13f
+                    gravity = Gravity.CENTER
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.parseColor("#B807191E"))
+                    }
+                    layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP or Gravity.END).apply {
+                        topMargin = dp(7)
+                        rightMargin = dp(7)
+                    }
+                    setOnClickListener { showMediaActionDialog(item) }
+                }
+                card.addView(removePill)
+            } else if (item.id in savedIds) {
+                card.addView(ImageView(this).apply {
+                    setImageDrawable(BrandLogos.makeIcon(this@MainActivity, "check_circle", 15, "#60A5FA"))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.parseColor("#B807191E"))
+                    }
+                    setPadding(dp(3), dp(3), dp(3), dp(3))
+                    layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP or Gravity.END).apply {
+                        topMargin = dp(7)
+                        rightMargin = dp(7)
+                    }
+                })
+            }
+
+            val metaBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(9), dp(8), dp(9), dp(8))
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.parseColor("#9906171C"), Color.parseColor("#EE051217"))
+                )
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM
+                )
+            }
+            metaBox.addView(TextView(this).apply {
+                text = item.title
+                setTextColor(Color.WHITE)
+                textSize = 12.2f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            val typeLabel = if (item.mediaType == "tv") "Série" else "Filme"
+            metaBox.addView(TextView(this).apply {
+                text = "$typeLabel • ${item.genre} • ★ ${item.rating}"
+                setTextColor(Color.parseColor("#CBDCE0"))
+                textSize = 9.8f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+
+            val initialProvider = item.provider.ifBlank { providerCache[item.id].orEmpty() }
+            val providerView = TextView(this).apply {
+                text = initialProvider
+                visibility = if (initialProvider.isNotBlank()) View.VISIBLE else View.GONE
+                setTextColor(Color.parseColor("#60A5FA"))
+                textSize = 9.4f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                tag = item.id
+            }
+            metaBox.addView(providerView)
+
+            if (initialProvider.isBlank() && !providerCache.containsKey(item.id)) {
+                lifecycleScope.launch {
+                    val providerName = TmdbClient.fetchStreamingProviderBR(item.mediaType, item.id)
+                    providerCache[item.id] = providerName
+                    if (providerName.isNotBlank() && providerView.tag == item.id) {
+                        providerView.text = providerName
+                        providerView.visibility = View.VISIBLE
+                    }
+                }
+            }
+            card.addView(metaBox)
+
+            card.setOnFocusChangeListener { v, hasFocus ->
+                (v as FrameLayout).foreground = makeCardBorder(focused = hasFocus, radiusPx = radiusPx)
+                if (hasFocus && item.posterUrl.isNotEmpty()) {
+                    updateBlurredBackground(item.posterUrl)
+                }
+                val s = if (hasFocus) 1.055f else 1.0f
+                v.animate().scaleX(s).scaleY(s).setDuration(120).start()
+            }
+
+            card.setOnClickListener { showMediaActionDialog(item) }
+            if (mode == "watch_later") {
+                card.setOnLongClickListener {
+                    showMediaActionDialog(item)
+                    true
+                }
+                card.setOnKeyListener { _, keyCode, event ->
+                    if (keyCode == KeyEvent.KEYCODE_MENU && event.action == KeyEvent.ACTION_DOWN) {
+                        showMediaActionDialog(item)
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }
+
+            contentContainer.addView(card)
+        }
+
+        if (showLoadMore) {
+            val radiusPx = dp(14).toFloat()
+            val moreCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(120), dp(224)).apply { rightMargin = dp(8) }
+                isFocusable = true
+                isFocusableInTouchMode = true
+                background = GradientDrawable().apply {
+                    cornerRadius = radiusPx
+                    setColor(Color.parseColor("#18102A31"))
+                }
+                setOnFocusChangeListener { v, hasFocus ->
+                    v.background = GradientDrawable().apply {
+                        cornerRadius = radiusPx
+                        setColor(Color.parseColor(if (hasFocus) "#333B82F6" else "#18102A31"))
+                    }
+                    val s = if (hasFocus) 1.05f else 1.0f
+                    v.animate().scaleX(s).scaleY(s).setDuration(120).start()
+                }
+                setOnClickListener {
+                    if (isLoadingMedia) return@setOnClickListener
+                    if (mode == "discover") {
+                        discoverPage += 1
+                        loadDiscover(reset = false)
+                    } else {
+                        trendingPage += 1
+                        loadTrending(reset = false)
+                    }
+                }
+                addView(TextView(this@MainActivity).apply {
+                    text = "+"
+                    setTextColor(Color.parseColor("#60A5FA"))
+                    textSize = 26f
+                    gravity = Gravity.CENTER
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = "Mais títulos"
+                    setTextColor(Color.WHITE)
+                    textSize = 12f
+                    gravity = Gravity.CENTER
+                })
+            }
+            contentContainer.addView(moreCard)
+        }
+
+        if (focusIndex != null && focusIndex in 0 until contentContainer.childCount) {
+            contentContainer.post { contentContainer.getChildAt(focusIndex)?.requestFocus() }
+        }
+    }
+
+    private fun showMediaActionDialog(item: MediaItem) {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val inWatchLater = activeTab == "watch_later"
+        val typeLabel = if (item.stremioType == "series") "Série" else "Filme"
+        val provider = item.provider.ifBlank { providerCache[item.id].orEmpty() }
+
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(18), dp(20), dp(18))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(20).toFloat()
+                setColor(Color.parseColor("#F20C2B32"))
+            }
+        }
+        panel.addView(TextView(this).apply {
+            text = item.title
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        panel.addView(TextView(this).apply {
+            text = listOf("$typeLabel • ${item.genre} • ★ ${item.rating}", provider)
+                .filter { it.isNotBlank() }.joinToString("  •  ")
+            setTextColor(Color.parseColor("#9CC8CD"))
+            textSize = 12f
+            setPadding(0, dp(4), 0, dp(12))
+        })
+
+        val options = mutableListOf<Pair<String, () -> Unit>>(
+            "Assistir trailer" to { openTrailerForItem(item) },
+            (if (item.stremioType == "series") "Assistir série" else "Assistir filme") to { openInStremio(item) }
+        )
+        if (inWatchLater) {
+            options.add("Marcar como assistido" to { markAsWatched(item) })
+        } else {
+            options.add("Assistir depois" to { saveForLater(item, provider) })
+        }
+
+        val rows = options.map { (label, action) ->
+            TextView(this).apply {
+                id = View.generateViewId()
+                text = label
+                setTextColor(Color.WHITE)
+                textSize = 14f
+                gravity = Gravity.CENTER_VERTICAL
+                isFocusable = true
+                isFocusableInTouchMode = true
+                setPadding(dp(16), 0, dp(16), 0)
+                layoutParams = LinearLayout.LayoutParams(dp(300), dp(48)).apply { topMargin = dp(8) }
+                background = makeListItemBg(focused = false)
+                setOnFocusChangeListener { v, hasFocus -> v.background = makeListItemBg(hasFocus) }
+                setOnClickListener {
+                    dialog.dismiss()
+                    action()
+                }
+                panel.addView(this)
+            }
+        }
+        linkVertically(rows)
+
+        dialog.setContentView(panel)
+        dialog.window?.setLayout(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        dialog.show()
+        rows.first().post { rows.first().requestFocus() }
+    }
+
+    private fun makeListItemBg(focused: Boolean): GradientDrawable = GradientDrawable().apply {
+        cornerRadius = dp(12).toFloat()
+        setColor(Color.parseColor(if (focused) "#CC2563EB" else "#22FFFFFF"))
+        if (focused) setStroke(dp(2), Color.WHITE)
+    }
+
+    /** Navegação D-pad explícita: o foco nunca sai da lista. */
+    private fun linkVertically(rows: List<View>) {
+        rows.forEachIndexed { i, row ->
+            row.nextFocusUpId = rows[(i - 1).coerceAtLeast(0)].id
+            row.nextFocusDownId = rows[(i + 1).coerceAtMost(rows.lastIndex)].id
+            row.nextFocusLeftId = row.id
+            row.nextFocusRightId = row.id
+        }
+    }
+
+    private fun saveForLater(item: MediaItem, provider: String) {
+        if (watchLaterStore.contains(item.id)) {
+            showToast("Já está em Assistir Depois")
+            return
+        }
+        watchLaterStore.add(item, providerOverride = provider)
+        showToast("Salvo em Assistir Depois")
+        // Atualiza o ícone de salvo mantendo o foco no mesmo cartaz.
+        val items = if (activeTab == "trending") trendingItems else discoverItems
+        val index = items.indexOfFirst { it.id == item.id }
+        renderMediaList(items, items.isNotEmpty(), activeTab, index.takeIf { it >= 0 })
+    }
+
+    private fun markAsWatched(item: MediaItem) {
+        val index = watchLaterStore.getAll().indexOfFirst { it.id == item.id }
+        watchLaterStore.remove(item.id)
+        showToast("Marcado como assistido")
+        showWatchLaterTab()
+        val count = watchLaterStore.getAll().size
+        if (count == 0) {
+            btnWatchLater.requestFocus()
+        } else {
+            val next = index.coerceIn(0, count - 1)
+            contentContainer.post { contentContainer.getChildAt(next)?.requestFocus() }
+        }
+    }
+
+    private fun openInStremio(item: MediaItem) {
+        lifecycleScope.launch {
+            val imdbId = item.imdbId.takeIf { TmdbClient.isValidImdbId(it) }
+                ?: TmdbClient.fetchImdbId(item.mediaType, item.id)
+            if (imdbId.isNotBlank()) watchLaterStore.updateImdbId(item.id, imdbId)
+            when (ExternalApps.openStremio(this@MainActivity, item.stremioType, imdbId)) {
+                ExternalApps.Result.OPENED -> Unit
+                ExternalApps.Result.APP_ONLY -> showToast("Procure “${item.title}” no Stremio")
+                ExternalApps.Result.FAILED -> showToast("Stremio não encontrado nesta TV")
+            }
+        }
+    }
+
+    private fun openTrailerForItem(item: MediaItem) {
+        lifecycleScope.launch {
+            try {
+                val ytKey = TmdbClient.fetchTrailerYouTubeKey(item.mediaType, item.id).first
+                if (ytKey == null) {
+                    showToast("Trailer não encontrado para este título")
+                    return@launch
+                }
+                val url = Uri.parse("https://www.youtube.com/watch?v=$ytKey")
+                val tizenIntent = Intent(Intent.ACTION_VIEW, url).apply {
+                    setPackage(VoiceCommandRouter.TIZENTUBE_PACKAGE)
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                }
+                if (tizenIntent.resolveActivity(packageManager) != null) {
+                    startActivitySafe(tizenIntent)
+                } else {
+                    startActivitySafe(Intent(Intent.ACTION_VIEW, url))
+                }
+            } catch (_: Exception) {
+                showToast("Não foi possível buscar o trailer")
+            }
+        }
+    }
+
+    private fun addInfoCard(text: String) {
+        contentContainer.addView(TextView(this).apply {
+            this.text = text
+            setTextColor(Color.parseColor("#CBDCE0"))
+            textSize = 14f
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        })
+    }
+
+    // ------------------------------------------------------------------
+    // FAIXA INFERIOR: APLICATIVOS, ORGANIZAR E MULTITAREFAS (SEM BLUR)
+    // ------------------------------------------------------------------
+
+    private fun loadRecentPackages() {
+        val saved = prefs.getString("recent_apps", null).orEmpty()
+        recentPackages.clear()
+        if (saved.isNotBlank()) {
+            recentPackages.addAll(saved.split(",").map { it.trim() }.filter { it.isNotEmpty() })
+        }
+    }
+
+    private fun saveRecentPackages() {
+        prefs.edit().putString("recent_apps", recentPackages.distinct().take(16).joinToString(",")).apply()
+    }
+
+    private fun getPinnedPackages(): MutableList<String> {
+        val saved = prefs.getString("pinned_apps", null)
+        if (saved == null) {
+            val resolved = resolveInitialPinned()
+            savePinnedPackages(resolved)
+            return resolved.toMutableList()
+        }
+        return saved.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
+    }
+
+    private fun resolveInitialPinned(): List<String> {
+        val installed = getLaunchableApps().map { it.activityInfo.packageName }.toSet()
+        val matched = defaultPinnedPackages.filter { it in installed }.toMutableList()
+        if (matched.isEmpty()) {
+            getLaunchableApps()
+                .map { it.activityInfo.packageName }
+                .filterNot { it.contains("sony", true) || it.contains("settings", true) }
+                .take(5)
+                .forEach { matched.add(it) }
+        }
+        return matched.distinct()
+    }
+
+    private fun savePinnedPackages(packages: List<String>) {
+        prefs.edit().putString("pinned_apps", packages.distinct().joinToString(",")).apply()
+    }
+
+    private fun rebuildDock(focusPackage: String? = null) {
+        if (isRecentsMode) {
+            renderRecentsCarousel(focusFirst = false)
+            return
+        }
+        dockLabel.text = "APLICATIVOS"
+        if (isReorderMode) {
+            dockHint.visibility = View.VISIBLE
+            dockHint.text = "MODO ORGANIZAR • Use ◀ ▶ para mover • OK ou VOLTAR para salvar"
+        } else {
+            dockHint.visibility = View.GONE
+        }
+
+        dockContainer.removeAllViews()
+        val pm = packageManager
+        val pinned = getPinnedPackages()
+        val launchableMap = getLaunchableApps().associateBy { it.activityInfo.packageName }
+        var viewToFocus: View? = null
+
+        pinned.forEachIndexed { idx, pkg ->
+            val info = launchableMap[pkg] ?: return@forEachIndexed
+            val label = info.loadLabel(pm).toString()
+            val bannerOrIcon: Drawable? = try {
+                info.activityInfo.loadBanner(pm)
+                    ?: info.activityInfo.applicationInfo.loadBanner(pm)
+                    ?: info.loadIcon(pm)
+            } catch (_: Exception) {
+                info.loadIcon(pm)
+            }
+            val isBeingMoved = isReorderMode && reorderingPackage == pkg
+
+            val tile = createAppTile(
+                label = label,
+                drawable = bannerOrIcon,
+                glyph = null,
+                widthDp = 116,
+                heightDp = 66,
+                highlightReorder = isBeingMoved,
+                onClick = {
+                    if (isReorderMode) {
+                        exitReorderMode()
+                    } else {
+                        launchPackage(pkg)
+                    }
+                },
+                onLongClick = {
+                    showPinnedAppOptions(pkg, label, idx, pinned.lastIndex)
+                    true
+                }
+            )
+            tile.setOnKeyListener { _, keyCode, event ->
+                if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+                when {
+                    isReorderMode && reorderingPackage == pkg && keyCode == KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        movePinnedApp(pkg, -1)
+                        true
+                    }
+                    isReorderMode && reorderingPackage == pkg && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        movePinnedApp(pkg, +1)
+                        true
+                    }
+                    keyCode == KeyEvent.KEYCODE_MENU -> {
+                        showPinnedAppOptions(pkg, label, idx, pinned.lastIndex)
+                        true
+                    }
+                    else -> false
+                }
+            }
+            if (pkg == focusPackage) viewToFocus = tile
+            dockContainer.addView(tile)
+        }
+
+        if (!isReorderMode) {
+            dockContainer.addView(
+                createAppTile(
+                    label = "Adicionar",
+                    drawable = null,
+                    glyph = "+",
+                    widthDp = 82,
+                    heightDp = 66,
+                    highlightReorder = false,
+                    onClick = { openAllAppsDrawer() },
+                    onLongClick = null
+                )
+            )
+            dockContainer.addView(
+                createAppTile(
+                    label = "Todos os apps",
+                    drawable = null,
+                    glyph = "≡",
+                    widthDp = 104,
+                    heightDp = 66,
+                    highlightReorder = false,
+                    onClick = { openAllAppsDrawer() },
+                    onLongClick = {
+                        toggleRecentsMode()
+                        true
+                    }
+                )
+            )
+        }
+
+        viewToFocus?.let { target -> dockContainer.post { target.requestFocus() } }
+    }
+
+    private fun showPinnedAppOptions(pkg: String, label: String, index: Int, lastIndex: Int) {
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        options.add("Abrir $label" to { launchPackage(pkg) })
+        if (index > 0) options.add("← Mover para a esquerda" to { movePinnedApp(pkg, -1) })
+        if (index < lastIndex) options.add("→ Mover para a direita" to { movePinnedApp(pkg, +1) })
+        options.add("⇄ Modo organizar (usar ◀ ▶)" to {
+            isReorderMode = true
+            reorderingPackage = pkg
+            rebuildDock(focusPackage = pkg)
+        })
+        options.add("Remover da tela inicial" to {
+            val updated = getPinnedPackages().apply { remove(pkg) }
+            savePinnedPackages(updated)
+            rebuildDock()
+        })
+
+        AlertDialog.Builder(this)
+            .setTitle(label)
+            .setItems(options.map { it.first }.toTypedArray()) { _, which ->
+                options[which].second()
+            }
+            .show()
+    }
+
+    private fun movePinnedApp(pkg: String, delta: Int) {
+        val list = getPinnedPackages()
+        val idx = list.indexOf(pkg)
+        if (idx == -1) return
+        val newIdx = (idx + delta).coerceIn(0, list.lastIndex)
+        if (newIdx == idx) return
+        list.removeAt(idx)
+        list.add(newIdx, pkg)
+        savePinnedPackages(list)
+        rebuildDock(focusPackage = pkg)
+    }
+
+    private fun exitReorderMode() {
+        isReorderMode = false
+        reorderingPackage = null
+        showToast("Ordem dos aplicativos salva")
+        rebuildDock()
+    }
+
+    // --- Multitarefas / Apps Recentes estilo Google TV (SEM blur de tela inteira!) ---
+
+    private fun toggleRecentsMode() {
+        closeOverlays()
+        if (activeTab == "football") showContentTab(previousContentTab)
+        if (isRecentsMode) {
+            exitRecentsMode()
+        } else {
+            isReorderMode = false
+            reorderingPackage = null
+            isRecentsMode = true
+            refreshUtilityStyles()
+            renderRecentsCarousel(focusFirst = true)
+        }
+    }
+
+    private fun exitRecentsMode() {
+        isRecentsMode = false
+        refreshUtilityStyles()
+        rebuildDock()
+    }
+
+    private fun renderRecentsCarousel(focusFirst: Boolean) {
+        loadRecentPackages()
+        dockLabel.text = "APPS RECENTES"
+        dockHint.visibility = View.GONE
+        dockHint.text = "Voltar para fechar • Indicações permanecem ativas"
+        dockContainer.removeAllViews()
+
+        // Botão "Encerrar todos" no início da fila (extrema esquerda)
+        val closeAllTile = createAppTile(
+            label = "Encerrar todos",
+            drawable = null,
+            glyph = "✕",
+            widthDp = 112,
+            heightDp = 66,
+            highlightReorder = false,
+            accentHex = "#3B82F6",
+            onClick = { closeAllBackgroundApps() },
+            onLongClick = null
+        )
+        closeAllTile.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                exitRecentsMode()
+                false
+            } else {
+                false
+            }
+        }
+        dockContainer.addView(closeAllTile)
+
+        val pm = packageManager
+        val launchableMap = getLaunchableApps().associateBy { it.activityInfo.packageName }
+        val validRecents = recentPackages.filter { it in launchableMap && it != packageName }
+
+        if (validRecents.isEmpty()) {
+            dockContainer.addView(TextView(this).apply {
+                text = "Nenhum aplicativo aberto recentemente pelo launcher."
+                setTextColor(Color.parseColor("#B4CCD0"))
+                textSize = 12f
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            })
+        } else {
+            validRecents.forEach { pkg ->
+                val info = launchableMap[pkg] ?: return@forEach
+                val label = info.loadLabel(pm).toString()
+                val drawable: Drawable? = try {
+                    info.activityInfo.loadBanner(pm)
+                        ?: info.activityInfo.applicationInfo.loadBanner(pm)
+                        ?: info.loadIcon(pm)
+                } catch (_: Exception) {
+                    info.loadIcon(pm)
+                }
+                val tile = createAppTile(
+                    label = label,
+                    drawable = drawable,
+                    glyph = null,
+                    widthDp = 118,
+                    heightDp = 66,
+                    highlightReorder = false,
+                    onClick = { launchPackage(pkg) },
+                    onLongClick = {
+                        killSingleBackgroundApp(pkg, label)
+                        true
+                    }
+                )
+                dockContainer.addView(tile)
+            }
+        }
+
+        if (focusFirst) {
+            dockContainer.post { closeAllTile.requestFocus() }
+        }
+    }
+
+    private fun killSingleBackgroundApp(pkg: String, label: String) {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        try {
+            am?.killBackgroundProcesses(pkg)
+            recentPackages.remove(pkg)
+            saveRecentPackages()
+            showToast("$label encerrado")
+            renderRecentsCarousel(focusFirst = true)
+        } catch (_: Exception) {
+            showToast("O sistema restringiu encerrar $label")
+        }
+    }
+
+    private fun closeAllBackgroundApps() {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val targets = recentPackages.filter { it != packageName }.distinct()
+        var attempted = 0
+        var restricted = false
+        targets.forEach { pkg ->
+            try {
+                am?.killBackgroundProcesses(pkg)
+                attempted++
+            } catch (_: SecurityException) {
+                restricted = true
+            } catch (_: Exception) {
+                restricted = true
+            }
+        }
+        recentPackages.clear()
+        saveRecentPackages()
+        val msg = when {
+            restricted -> "Limpeza parcial concluída (sistema protege alguns apps)"
+            attempted > 0 -> "$attempted app(s) em segundo plano encerrado(s)"
+            else -> "Nenhum app em segundo plano pendente"
+        }
+        showToast(msg)
+        exitRecentsMode()
+    }
+
+    private fun createAppTile(
+        label: String,
+        drawable: Drawable?,
+        glyph: String?,
+        widthDp: Int,
+        heightDp: Int,
+        highlightReorder: Boolean,
+        accentHex: String = "#60A5FA",
+        onClick: () -> Unit,
+        onLongClick: (() -> Boolean)?
+    ): FrameLayout {
+        val radiusPx = dp(13).toFloat()
+        val tile = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(widthDp), dp(heightDp)).apply {
+                rightMargin = dp(9)
+            }
+            isFocusable = true
+            isFocusableInTouchMode = true
+            clipToOutline = true
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+                }
+            }
+            background = GradientDrawable().apply {
+                cornerRadius = radiusPx
+                setColor(Color.parseColor(if (accentHex == "#3B82F6") "#44361318" else "#CC0D2329"))
+            }
+            foreground = makeCardBorder(focused = highlightReorder, radiusPx = radiusPx, accentHex = accentHex)
+        }
+
+        if (drawable != null) {
+            val w = drawable.intrinsicWidth
+            val h = drawable.intrinsicHeight
+            val isWideBanner = w > 0 && h > 0 && w > h
+            tile.addView(ImageView(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                ).apply {
+                    if (!isWideBanner) setMargins(dp(8), dp(6), dp(8), dp(18))
+                }
+                scaleType = if (isWideBanner) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+                setImageDrawable(drawable)
+            })
+            tile.addView(TextView(this).apply {
+                text = label
+                setTextColor(Color.WHITE)
+                textSize = 9.5f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER
+                setPadding(dp(6), dp(2), dp(6), dp(2))
+                setBackgroundColor(Color.parseColor("#B8051318"))
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM
+                )
+            })
+        } else {
+            tile.addView(TextView(this).apply {
+                text = glyph.orEmpty()
+                setTextColor(Color.parseColor(if (accentHex == "#3B82F6") "#FCA5A5" else "#E2F1F3"))
+                textSize = 20f
+                gravity = Gravity.CENTER
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                ).apply {
+                    bottomMargin = dp(12)
+                }
+            })
+            tile.addView(TextView(this).apply {
+                text = label
+                setTextColor(Color.parseColor("#DCEEEF"))
+                textSize = 9.5f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(1), dp(4), dp(4))
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM
+                )
+            })
+        }
+
+        tile.setOnFocusChangeListener { v, hasFocus ->
+            (v as FrameLayout).foreground = makeCardBorder(
+                focused = hasFocus || highlightReorder,
+                radiusPx = radiusPx,
+                accentHex = accentHex
+            )
+            val s = if (hasFocus) 1.055f else 1.0f
+            v.animate().scaleX(s).scaleY(s).setDuration(110).start()
+        }
+        tile.setOnClickListener { onClick() }
+        if (onLongClick != null) tile.setOnLongClickListener { onLongClick() }
+        return tile
+    }
+
+    private fun makeCardBorder(
+        focused: Boolean,
+        radiusPx: Float,
+        accentHex: String = "#60A5FA"
+    ): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = radiusPx
+        setColor(Color.parseColor(if (focused) "#2E60A5FA" else "#00000000"))
+        if (focused) setStroke(dp(3), Color.parseColor(accentHex))
+    }
+
+    // Enquanto um overlay está aberto, o D-pad não alcança a tela de trás.
+    private fun lockBackgroundFocus() {
+        val root = findViewById<ViewGroup>(R.id.rootContainer)
+        if (root.descendantFocusability != ViewGroup.FOCUS_BLOCK_DESCENDANTS) {
+            focusBeforeOverlay = currentFocus
+            root.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        }
+    }
+
+    private fun unlockBackgroundFocus() {
+        val root = findViewById<ViewGroup>(R.id.rootContainer)
+        root.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        val target = focusBeforeOverlay?.takeIf { it.isAttachedToWindow && it.isShown } ?: btnDiscover
+        focusBeforeOverlay = null
+        target.requestFocus()
+    }
+
+    // ------------------------------------------------------------------
+    // GAVETA / GRADE LATERAL DIREITA "TODOS OS APPS"
+    // ------------------------------------------------------------------
+
+    private fun openAllAppsDrawer() {
+        closeHdmiBar()
+        lockBackgroundFocus()
+        appsDrawerOverlay.removeAllViews()
+
+        val dim = View(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#88040F14"))
+            setOnClickListener { closeAppsDrawer() }
+        }
+        appsDrawerOverlay.addView(dim)
+
+        val dm = resources.displayMetrics
+        val drawerW = (dm.widthPixels * 0.46f).toInt().coerceIn(dp(360), dp(540))
+
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(18), dp(20), dp(16))
+            layoutParams = FrameLayout.LayoutParams(drawerW, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#F50A2830"), Color.parseColor("#F505161D"))
+            ).apply {
+            }
+            translationX = drawerW.toFloat()
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(12))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                addView(TextView(this@MainActivity).apply {
+                    text = "TODOS OS APPS"
+                    setTextColor(Color.WHITE)
+                    textSize = 15f
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                    letterSpacing = 0.06f
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = "OK: abrir  •  Segurar OK / MENU: fixar ou remover"
+                    setTextColor(Color.parseColor("#9CC2C7"))
+                    textSize = 10f
+                })
+            })
+        }
+        panel.addView(header)
+
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            isVerticalScrollBarEnabled = false
+            clipChildren = false
+            clipToPadding = false
+        }
+        val grid = GridLayout(this).apply {
+            columnCount = 3
+            clipChildren = false
+            clipToPadding = false
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+            setPadding(dp(2), dp(4), dp(2), dp(12))
+        }
+
+        val pm = packageManager
+        val pinned = getPinnedPackages().toSet()
+        val apps = getLaunchableApps()
+            .distinctBy { it.activityInfo.packageName }
+            .sortedBy { it.loadLabel(pm).toString().lowercase(Locale("pt", "BR")) }
+
+        val gap = dp(10)
+        val tileW = ((drawerW - dp(44) - gap * 3) / 3).coerceAtLeast(dp(92))
+
+        apps.forEach { info ->
+            val pkg = info.activityInfo.packageName
+            val label = info.loadLabel(pm).toString()
+            val isPinned = pkg in pinned
+            val drawable: Drawable? = try {
+                info.activityInfo.loadBanner(pm)
+                    ?: info.activityInfo.applicationInfo.loadBanner(pm)
+                    ?: info.loadIcon(pm)
+            } catch (_: Exception) {
+                info.loadIcon(pm)
+            }
+
+            val itemCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                isFocusable = true
+                isFocusableInTouchMode = true
+                isClickable = true
+                setPadding(dp(4), dp(4), dp(4), dp(6))
+                layoutParams = GridLayout.LayoutParams().apply {
+                    width = tileW
+                    height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    setMargins(gap / 2, gap / 2, gap / 2, gap / 2)
+                }
+            }
+
+            val radiusPx = dp(11).toFloat()
+            val iconBox = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56))
+                clipToOutline = true
+                outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: Outline) {
+                        outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+                    }
+                }
+                background = GradientDrawable().apply {
+                    cornerRadius = radiusPx
+                    setColor(Color.parseColor("#CC0D2329"))
+                }
+                foreground = makeCardBorder(focused = false, radiusPx = radiusPx)
+            }
+            if (drawable != null) {
+                val wide = drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0 &&
+                    drawable.intrinsicWidth > drawable.intrinsicHeight
+                iconBox.addView(ImageView(this).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    ).apply {
+                        if (!wide) setMargins(dp(8), dp(6), dp(8), dp(6))
+                    }
+                    scaleType = if (wide) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+                    setImageDrawable(drawable)
+                })
+            }
+            if (isPinned) {
+                iconBox.addView(ImageView(this).apply {
+                    setImageDrawable(BrandLogos.makeIcon(this@MainActivity, "check_circle", 12, "#60A5FA"))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.parseColor("#C806181C"))
+                    }
+                    setPadding(dp(2), dp(2), dp(2), dp(2))
+                    layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.TOP or Gravity.END).apply {
+                        topMargin = dp(4)
+                        rightMargin = dp(4)
+                    }
+                })
+            }
+
+            // Nome do app logo abaixo do ícone
+            val nameTv = TextView(this).apply {
+                text = label
+                setTextColor(Color.parseColor("#DCEEEF"))
+                textSize = 10f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER
+                setPadding(dp(2), dp(5), dp(2), 0)
+            }
+
+            itemCol.addView(iconBox)
+            itemCol.addView(nameTv)
+
+            itemCol.setOnFocusChangeListener { v, hasFocus ->
+                iconBox.foreground = makeCardBorder(focused = hasFocus, radiusPx = radiusPx)
+                nameTv.setTextColor(Color.parseColor(if (hasFocus) "#FFFFFF" else "#DCEEEF"))
+                val s = if (hasFocus) 1.055f else 1.0f
+                v.animate().scaleX(s).scaleY(s).setDuration(100).start()
+            }
+            itemCol.setOnClickListener {
+                closeAppsDrawer()
+                launchPackage(pkg)
+            }
+            val togglePinAction = {
+                val updated = getPinnedPackages()
+                if (pkg in updated) {
+                    updated.remove(pkg)
+                    showToast("$label removido da tela inicial")
+                } else {
+                    updated.add(pkg)
+                    showToast("$label fixado na tela inicial")
+                }
+                savePinnedPackages(updated)
+                rebuildDock()
+                openAllAppsDrawer()
+            }
+            itemCol.setOnLongClickListener {
+                togglePinAction()
+                true
+            }
+            itemCol.setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_MENU) {
+                    togglePinAction()
+                    true
+                } else {
+                    false
+                }
+            }
+            grid.addView(itemCol)
+        }
+
+        val cells = (0 until grid.childCount).map { grid.getChildAt(it) }
+        cells.forEach { it.id = View.generateViewId() }
+        cells.forEachIndexed { i, cell ->
+            val col = i % 3
+            cell.nextFocusLeftId = if (col > 0) cells[i - 1].id else cell.id
+            cell.nextFocusRightId = if (col < 2 && i < cells.lastIndex) cells[i + 1].id else cell.id
+            cell.nextFocusUpId = if (i >= 3) cells[i - 3].id else cell.id
+            // Última linha incompleta: desce para o último item.
+            cell.nextFocusDownId = when {
+                i + 3 <= cells.lastIndex -> cells[i + 3].id
+                i / 3 < cells.lastIndex / 3 -> cells.last().id
+                else -> cell.id
+            }
+        }
+
+        scroll.addView(grid)
+        panel.addView(scroll)
+        appsDrawerOverlay.addView(panel)
+        appsDrawerOverlay.visibility = View.VISIBLE
+
+        panel.animate()
+            .translationX(0f)
+            .setDuration(220)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
+        grid.post { grid.getChildAt(0)?.requestFocus() }
+    }
+
+    private fun closeAppsDrawer() {
+        if (appsDrawerOverlay.visibility != View.VISIBLE) return
+        appsDrawerOverlay.visibility = View.GONE
+        appsDrawerOverlay.removeAllViews()
+        unlockBackgroundFocus()
+    }
+
+    // ------------------------------------------------------------------
+    // LISTA SUSPENSA DE ENTRADAS HDMI
+    // ------------------------------------------------------------------
+
+    private fun toggleHdmiBar() {
+        if (hdmiBarOverlay.visibility == View.VISIBLE) {
+            closeHdmiBar()
+        } else {
+            openHdmiBar()
+        }
+    }
+
+    private data class HdmiInput(val name: String, val inputId: String?, val port: Int)
+
+    /** Entradas informadas pela TV; se não houver, HDMI 1 a 4. */
+    private fun getHdmiInputs(): List<HdmiInput> {
+        val found = try {
+            (getSystemService(Context.TV_INPUT_SERVICE) as? TvInputManager)?.tvInputList.orEmpty()
+                .filter { it.type == TvInputInfo.TYPE_HDMI && it.isPassthroughInput && it.parentId == null }
+                .sortedBy { it.id }
+                .mapIndexed { i, info ->
+                    val name = info.loadLabel(this)?.toString().orEmpty().ifBlank { "HDMI ${i + 1}" }
+                    HdmiInput(name, info.id, i + 1)
+                }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        return found.ifEmpty { (1..4).map { HdmiInput("HDMI $it", null, it) } }
+    }
+
+    private fun openHdmiBar() {
+        closeAppsDrawer()
+        val anchor = utilityViews["hdmi"] ?: return
+        lockBackgroundFocus()
+        focusBeforeOverlay = anchor
+        hdmiBarOverlay.removeAllViews()
+
+        hdmiBarOverlay.addView(View(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setOnClickListener { closeHdmiBar() }
+        })
+
+        val menuW = dp(190)
+        val anchorPos = IntArray(2).also { anchor.getLocationInWindow(it) }
+        val rootPos = IntArray(2).also { findViewById<View>(R.id.screenRoot).getLocationInWindow(it) }
+        val screenW = resources.displayMetrics.widthPixels
+        val left = (anchorPos[0] - rootPos[0] + anchor.width / 2 - menuW / 2)
+            .coerceIn(dp(8), (screenW - menuW - dp(8)).coerceAtLeast(dp(8)))
+        val top = anchorPos[1] - rootPos[1] + anchor.height + dp(6)
+
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#FA07202A"))
+            }
+        }
+
+        val rows = getHdmiInputs().map { input ->
+            LinearLayout(this).apply {
+                id = View.generateViewId()
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isFocusable = true
+                isFocusableInTouchMode = true
+                isClickable = true
+                setPadding(dp(12), 0, dp(12), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40))
+                background = makeListItemBg(focused = false)
+                setOnFocusChangeListener { v, hasFocus -> v.background = makeListItemBg(hasFocus) }
+                setOnClickListener {
+                    closeHdmiBar()
+                    openHdmi(input)
+                }
+                addView(ImageView(this@MainActivity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(10) }
+                    setImageDrawable(BrandLogos.makeIcon(this@MainActivity, "hdmi", 18, "#FFFFFF"))
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = input.name
+                    setTextColor(Color.WHITE)
+                    textSize = 13f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                list.addView(this)
+            }
+        }
+        linkVertically(rows)
+
+        // ScrollView para TVs com muitas entradas.
+        hdmiBarOverlay.addView(ScrollView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(menuW, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+                leftMargin = left
+                topMargin = top
+                gravity = Gravity.TOP or Gravity.LEFT
+            }
+            addView(list)
+        })
+        hdmiBarOverlay.visibility = View.VISIBLE
+        refreshUtilityStyles()
+        rows.first().post { rows.first().requestFocus() }
+    }
+
+    private fun closeHdmiBar() {
+        if (hdmiBarOverlay.visibility != View.VISIBLE) return
+        hdmiBarOverlay.visibility = View.GONE
+        hdmiBarOverlay.removeAllViews()
+        unlockBackgroundFocus()
+        refreshUtilityStyles()
+    }
+
+    private fun closeOverlays() {
+        closeAppsDrawer()
+        closeHdmiBar()
+    }
+
+    private fun openHdmiInput(port: Int) {
+        openHdmi(getHdmiInputs().firstOrNull { it.port == port } ?: HdmiInput("HDMI $port", null, port))
+    }
+
+    private fun openHdmi(input: HdmiInput) {
+        val ids = input.inputId?.let { listOf(it) }
+            ?: listOf("com.sony.dtv.sc.inputservice/.TvInputService/HW${input.port}")
+        val candidates = ids.map { Intent(Intent.ACTION_VIEW, TvContract.buildChannelUriForPassthroughInput(it)) } +
+            Intent("com.sony.dtv.intent.action.HDMI_${input.port}")
+        for (intent in candidates) {
+            try {
+                startActivity(intent)
+                return
+            } catch (_: Exception) {
+                // tenta próxima opção
+            }
+        }
+        showToast("Use o botão Input da TV para abrir ${input.name}")
+    }
+
+    // ------------------------------------------------------------------
+    // COMANDOS DE VOZ PERSONALIZADOS (SpeechRecognizer NATIVO)
+    // ------------------------------------------------------------------
+
+    private fun setupVoiceBanner() {
+        voiceBanner.background = GradientDrawable().apply {
+            cornerRadius = dp(999).toFloat()
+            setColor(Color.parseColor("#E6061C22"))
+        }
+        voiceDot.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#EF4444"))
+        }
+    }
+
+    private fun triggerVoiceCommand() {
+        if (isListeningVoice) {
+            stopVoiceListening(hideBanner = true)
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        beginSpeechRecognition()
+    }
+
+    private fun beginSpeechRecognition() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            showToast("Serviço de reconhecimento de voz indisponível nesta TV")
+            return
+        }
+        try {
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {
+            // ignora
+        }
+
+        val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+        speechRecognizer = recognizer
+
+        recognizer.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                showVoiceFeedback("Ouvindo...")
+            }
+
+            override fun onBeginningOfSpeech() {
+                showVoiceFeedback("Ouvindo sua voz...")
+            }
+
+            override fun onRmsChanged(rmsdB: Float) = Unit
+            override fun onBufferReceived(buffer: ByteArray?) = Unit
+
+            override fun onEndOfSpeech() {
+                showVoiceFeedback("Processando comando...")
+            }
+
+            override fun onError(error: Int) {
+                if (speechRecognizer !== recognizer || !isListeningVoice) return
+                val msg = when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH -> "Não entendi o comando"
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Nenhum som detectado"
+                    SpeechRecognizer.ERROR_AUDIO -> "Erro ao capturar áudio"
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Sem rede para reconhecer voz"
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Sem permissão de microfone"
+                    else -> "Não foi possível ouvir agora"
+                }
+                stopVoiceListening(hideBanner = true)
+                showToast(msg)
+            }
+
+            override fun onResults(results: Bundle?) {
+                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                    .orEmpty()
+                stopVoiceListening(hideBanner = true)
+                handleSpokenCommand(spoken)
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {
+                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                    .orEmpty()
+                if (partial.isNotBlank()) showVoiceFeedback("“$partial”")
+            }
+
+            override fun onEvent(eventType: Int, params: Bundle?) = Unit
+        })
+
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "pt-BR")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+
+        isListeningVoice = true
+        refreshUtilityStyles()
+        showVoiceFeedback("Ouvindo...")
+        startMicPulse()
+
+        try {
+            recognizer.startListening(intent)
+        } catch (_: Exception) {
+            stopVoiceListening(hideBanner = true)
+            showToast("Não foi possível iniciar o microfone")
+        }
+    }
+
+    private fun handleSpokenCommand(spoken: String) {
+        when (val res = VoiceCommandRouter.route(this, spoken)) {
+            is VoiceRouteResult.Opened -> showToast("Abrindo ${res.appName}")
+            is VoiceRouteResult.NotInstalled -> showToast("${res.appName} não encontrado (${res.packageName})")
+            VoiceRouteResult.EmptyQuery -> showToast("Nenhuma fala reconhecida")
+        }
+    }
+
+    private fun showVoiceFeedback(text: String) {
+        voiceStatusText.text = text
+        voiceBanner.visibility = View.VISIBLE
+    }
+
+    private fun startMicPulse() {
+        micPulseJob?.cancel()
+        micPulseJob = lifecycleScope.launch {
+            var dim = false
+            while (isActive && isListeningVoice) {
+                voiceDot.animate().alpha(if (dim) 0.25f else 1.0f).setDuration(420).start()
+                dim = !dim
+                delay(450L)
+            }
+            voiceDot.alpha = 1.0f
+        }
+    }
+
+    private fun stopVoiceListening(hideBanner: Boolean) {
+        isListeningVoice = false
+        micPulseJob?.cancel()
+        val old = speechRecognizer
+        speechRecognizer = null
+        try {
+            old?.setRecognitionListener(null)
+            old?.destroy()
+        } catch (_: Exception) {
+            // ignora
+        }
+        if (hideBanner) voiceBanner.visibility = View.GONE
+        refreshUtilityStyles()
+    }
+
+    // ------------------------------------------------------------------
+    // MAPEAMENTO DE TECLAS DO CONTROLE REMOTO
+    // ------------------------------------------------------------------
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+
+        // Botão Apps: clique curto -> gaveta Todos os Apps; long press -> Apps Recentes (com fallback por tempo!)
+        if (code == KeyEvent.KEYCODE_ALL_APPS || code == KeyEvent.KEYCODE_APP_SWITCH) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (event.repeatCount == 0) {
+                    appsKeyDownTime = event.downTime
+                    appsKeyLongTriggered = false
+                } else if (!appsKeyLongTriggered && (event.eventTime - appsKeyDownTime) >= longPressThresholdMs) {
+                    appsKeyLongTriggered = true
+                    toggleRecentsMode()
+                }
+                return true
+            } else if (event.action == KeyEvent.ACTION_UP) {
+                // Soltura sem o "pressionar" correspondente (ex.: tecla iniciada em outro app).
+                // Algumas TVs entregam só a soltura: trata como toque curto.
+                if (appsKeyDownTime == 0L || event.downTime != appsKeyDownTime) {
+                    if (appsDrawerOverlay.visibility == View.VISIBLE) closeAppsDrawer() else openAllAppsDrawer()
+                    return true
+                }
+                val heldMs = event.eventTime - appsKeyDownTime
+                if (!appsKeyLongTriggered) {
+                    if (heldMs >= longPressThresholdMs) {
+                        toggleRecentsMode()
+                    } else {
+                        if (appsDrawerOverlay.visibility == View.VISIBLE) closeAppsDrawer() else openAllAppsDrawer()
+                    }
+                }
+                appsKeyLongTriggered = false
+                return true
+            }
+        }
+
+        if (code == KeyEvent.KEYCODE_SEARCH) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) triggerVoiceCommand()
+            return true
+        }
+
+        // Botão HDMI / Input do controle
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            when (code) {
+                KeyEvent.KEYCODE_TV_INPUT, KeyEvent.KEYCODE_AVR_INPUT -> {
+                    toggleHdmiBar()
+                    return true
+                }
+                KeyEvent.KEYCODE_TV_INPUT_HDMI_1 -> { openHdmiInput(1); return true }
+                KeyEvent.KEYCODE_TV_INPUT_HDMI_2 -> { openHdmiInput(2); return true }
+                KeyEvent.KEYCODE_TV_INPUT_HDMI_3 -> { openHdmiInput(3); return true }
+                KeyEvent.KEYCODE_TV_INPUT_HDMI_4 -> { openHdmiInput(4); return true }
+            }
+        }
+
+        return super.dispatchKeyEvent(event)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        when {
+            isListeningVoice -> stopVoiceListening(hideBanner = true)
+            hdmiBarOverlay.visibility == View.VISIBLE -> closeHdmiBar()
+            appsDrawerOverlay.visibility == View.VISIBLE -> closeAppsDrawer()
+            isReorderMode -> exitReorderMode()
+            isRecentsMode -> exitRecentsMode()
+            activeTab == "football" -> toggleFootballView()
+            // Como é a tela inicial (HOME), mantém o usuário na launcher.
+            else -> btnDiscover.requestFocus()
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // UTILITÁRIOS DE SISTEMA
+    // ------------------------------------------------------------------
+
+    private fun getLaunchableApps() =
+        packageManager.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER) },
+            0
+        ).ifEmpty {
+            packageManager.queryIntentActivities(
+                Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) },
+                0
+            )
+        }
+
+    private fun launchPackage(pkg: String) {
+        val intent = packageManager.getLeanbackLaunchIntentForPackage(pkg)
+            ?: packageManager.getLaunchIntentForPackage(pkg)
+        if (intent != null) {
+            if (pkg != packageName) {
+                recentPackages.remove(pkg)
+                recentPackages.add(0, pkg)
+                saveRecentPackages()
+            }
+            startActivitySafe(intent)
+        } else {
+            showToast("Não foi possível abrir o app.")
+        }
+    }
+
+    private fun startActivitySafe(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (_: Exception) {
+            showToast("Ação indisponível neste aparelho.")
+        }
+    }
+
+    private fun showToast(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+}
