@@ -193,7 +193,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleLauncherIntent(i: Intent) {
         if (i.action == Intent.ACTION_ALL_APPS) {
-            openAllAppsDrawer()
+            if (!i.getBooleanExtra(AppsKeyService.EXTRA_RECENTS, false)) {
+                openAllAppsDrawer()
+            } else if (!isRecentsMode) {
+                toggleRecentsMode()
+            } else {
+                closeOverlays()
+            }
         } else if (i.hasCategory(Intent.CATEGORY_HOME) && !isFirstIntent) {
             showHome()
         }
