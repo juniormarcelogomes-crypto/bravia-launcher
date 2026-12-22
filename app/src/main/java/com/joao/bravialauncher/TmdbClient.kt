@@ -17,7 +17,7 @@ data class MediaItem(
     val provider: String = "",
     val imdbId: String = ""
 ) {
-    /** Tipo no formato do Stremio ("tv" do TMDB vira "series"). */
+    /** Tipo no formato dos links de detalhe ("tv" do TMDB vira "series"). */
     val stremioType: String
         get() = if (mediaType == "tv" || mediaType == "series") "series" else "movie"
 }

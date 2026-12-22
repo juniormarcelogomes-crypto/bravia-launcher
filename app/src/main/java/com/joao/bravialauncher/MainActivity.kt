@@ -991,7 +991,13 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val todayList = footballMatches.filter { FootballRepository.isMatchToday(it) != false }
+        val upcoming = footballMatches.filterNot { FootballRepository.isPastMatch(it) }
+        if (upcoming.isEmpty()) {
+            sectionTitle.text = "FUTEBOL"
+            renderFootballEmpty("Agenda desatualizada: ainda não há jogos de hoje.")
+            return
+        }
+        val todayList = upcoming.filter { FootballRepository.isMatchToday(it) != false }
         val showDate: Boolean
         val listToShow: List<FootballMatch>
         if (todayList.isNotEmpty()) {
@@ -1001,7 +1007,7 @@ class MainActivity : AppCompatActivity() {
             sectionSubtitle.visibility = View.GONE
             sectionSubtitle.text = ""
         } else {
-            listToShow = footballMatches.take(24)
+            listToShow = upcoming.take(24)
             showDate = true
             sectionTitle.text = "FUTEBOL • PRÓXIMOS JOGOS"
             sectionSubtitle.visibility = View.GONE
@@ -1740,7 +1746,7 @@ class MainActivity : AppCompatActivity() {
 
         val options = mutableListOf<Pair<String, () -> Unit>>(
             "Assistir trailer" to { openTrailerForItem(item) },
-            (if (item.stremioType == "series") "Assistir série" else "Assistir filme") to { openInStremio(item) }
+            (if (item.stremioType == "series") "Assistir série" else "Assistir filme") to { openInNuvio(item) }
         )
         if (inWatchLater) {
             options.add("Marcar como assistido" to { markAsWatched(item) })
@@ -1819,15 +1825,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun openInStremio(item: MediaItem) {
+    private fun openInNuvio(item: MediaItem) {
         lifecycleScope.launch {
             val imdbId = item.imdbId.takeIf { TmdbClient.isValidImdbId(it) }
                 ?: TmdbClient.fetchImdbId(item.mediaType, item.id)
             if (imdbId.isNotBlank()) watchLaterStore.updateImdbId(item.id, imdbId)
-            when (ExternalApps.openStremio(this@MainActivity, item.stremioType, imdbId)) {
+            when (ExternalApps.openNuvio(this@MainActivity, item.stremioType, imdbId)) {
                 ExternalApps.Result.OPENED -> Unit
-                ExternalApps.Result.APP_ONLY -> showToast("Procure “${item.title}” no Stremio")
-                ExternalApps.Result.FAILED -> showToast("Stremio não encontrado nesta TV")
+                ExternalApps.Result.APP_ONLY -> showToast("Procure “${item.title}” no Nuvio")
+                ExternalApps.Result.FAILED -> showToast("Nuvio não encontrado nesta TV")
             }
         }
     }
@@ -2876,7 +2882,11 @@ class MainActivity : AppCompatActivity() {
                 return true
             } else if (event.action == KeyEvent.ACTION_UP) {
                 // Soltura sem o "pressionar" correspondente (ex.: tecla iniciada em outro app).
-                if (appsKeyDownTime == 0L || event.downTime != appsKeyDownTime) return true
+                // Algumas TVs entregam só a soltura: trata como toque curto.
+                if (appsKeyDownTime == 0L || event.downTime != appsKeyDownTime) {
+                    if (appsDrawerOverlay.visibility == View.VISIBLE) closeAppsDrawer() else openAllAppsDrawer()
+                    return true
+                }
                 val heldMs = event.eventTime - appsKeyDownTime
                 if (!appsKeyLongTriggered) {
                     if (heldMs >= longPressThresholdMs) {

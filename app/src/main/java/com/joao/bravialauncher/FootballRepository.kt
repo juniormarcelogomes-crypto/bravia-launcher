@@ -222,6 +222,34 @@ object FootballRepository {
         return null
     }
 
+    /** true se a data do jogo já passou. Datas "dd/MM" usam o ano mais próximo de hoje. */
+    fun isPastMatch(m: FootballMatch): Boolean {
+        val d = m.date.trim().lowercase(localePtBr)
+        if (d.contains("ontem")) return true
+        val today = Calendar.getInstance(tzBr)
+        val iso = Regex("(\\d{4})-(\\d{1,2})-(\\d{1,2})").find(d)
+        val br = Regex("(\\d{1,2})/(\\d{1,2})(?:/(\\d{2,4}))?").find(d)
+        val date = today.clone() as Calendar
+        if (iso != null) {
+            val (y, mo, day) = iso.destructured
+            date.set(y.toInt(), mo.toInt() - 1, day.toInt())
+        } else if (br != null) {
+            val (day, mo, y) = br.destructured
+            val year = y.toIntOrNull()?.let { if (it < 100) 2000 + it else it }
+            date.set(year ?: today.get(Calendar.YEAR), mo.toInt() - 1, day.toInt())
+            if (year == null) {
+                // Virada de ano: em dezembro, "05/01" é do ano seguinte.
+                val diff = mo.toInt() - 1 - today.get(Calendar.MONTH)
+                if (diff < -6) date.add(Calendar.YEAR, 1)
+                if (diff > 6) date.add(Calendar.YEAR, -1)
+            }
+        } else {
+            return false
+        }
+        return date.before(today) && (date.get(Calendar.YEAR) != today.get(Calendar.YEAR) ||
+            date.get(Calendar.DAY_OF_YEAR) != today.get(Calendar.DAY_OF_YEAR))
+    }
+
     fun isMatchToday(m: FootballMatch): Boolean? {
         val d = m.date.trim().lowercase(localePtBr)
         if (d.isBlank()) return null

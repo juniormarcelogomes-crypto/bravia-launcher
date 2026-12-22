@@ -4,21 +4,23 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 
-/** Abertura de conteúdo em apps externos (Stremio e YouTube/TizenTube). */
+/** Abertura de conteúdo em apps externos (Nuvio e YouTube/TizenTube). */
 object ExternalApps {
 
-    const val STREMIO_PACKAGE = "com.stremio.one"
+    private val NUVIO_PACKAGES = listOf("com.nuvio.tv", "com.nuvio.app")
 
     enum class Result { OPENED, APP_ONLY, FAILED }
 
-    fun openStremio(context: Context, type: String, imdbId: String): Result {
+    /** Abre a página do título no Nuvio TV, sem iniciar a reprodução. */
+    fun openNuvio(context: Context, type: String, imdbId: String): Result {
         if (TmdbClient.isValidImdbId(imdbId)) {
-            val uri = Uri.parse("stremio:///detail/$type/$imdbId")
-            if (tryStart(context, Intent(Intent.ACTION_VIEW, uri))) return Result.OPENED
+            val view = Intent(Intent.ACTION_VIEW, Uri.parse("nuvio://detail/$type/$imdbId"))
+            if (NUVIO_PACKAGES.any { tryStart(context, Intent(view).setPackage(it)) }) return Result.OPENED
         }
         val pm = context.packageManager
-        val app = pm.getLeanbackLaunchIntentForPackage(STREMIO_PACKAGE)
-            ?: pm.getLaunchIntentForPackage(STREMIO_PACKAGE)
+        val app = NUVIO_PACKAGES.firstNotNullOfOrNull {
+            pm.getLeanbackLaunchIntentForPackage(it) ?: pm.getLaunchIntentForPackage(it)
+        }
         return if (app != null && tryStart(context, app)) Result.APP_ONLY else Result.FAILED
     }
 

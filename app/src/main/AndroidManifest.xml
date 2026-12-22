@@ -29,7 +29,8 @@
         </intent>
         <package android:name="com.integration.unitvsiptv" />
         <package android:name="com.globo.globotv" />
-        <package android:name="com.stremio.one" />
+        <package android:name="com.nuvio.tv" />
+        <package android:name="com.nuvio.app" />
         <package android:name="io.gh.reisxd.tizentube.cobalt" />
     </queries>
 
