@@ -33,7 +33,11 @@ jobs:
         env:
           KEYSTORE_FILE: ${{ runner.temp }}/bravia.p12
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: gradle assembleDebug
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+        run: |
+          test -n "$TMDB_API_KEY" && test -n "$API_FOOTBALL_KEY" || { echo "Faltam os secrets das APIs"; exit 1; }
+          gradle assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
