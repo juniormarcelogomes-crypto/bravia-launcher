@@ -51,6 +51,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import java.io.File
 import java.util.Locale
 
@@ -132,7 +133,7 @@ class MainActivity : AppCompatActivity() {
     private val footballMatches = mutableListOf<FootballMatch>()
     private var flamengoPollingJob: Job? = null
     private var currentFlamengoLive: FlamengoLiveState? = null
-    private val apiFootballKey = "71556f5814154987381778c2767147ec"
+    private val apiFootballKey = BuildConfig.API_FOOTBALL_KEY
 
     // Voz
     private var speechRecognizer: SpeechRecognizer? = null
@@ -185,7 +186,7 @@ class MainActivity : AppCompatActivity() {
         rebuildDock()
 
         loadWeather()
-        showHome()
+        if (!hasTrailerReturn()) showHome()
 
         addOnNewIntentListener { handleLauncherIntent(it) }
         handleLauncherIntent(intent)
@@ -193,8 +194,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleLauncherIntent(i: Intent) {
         if (i.action == Intent.ACTION_ALL_APPS) {
-            openAllAppsDrawer()
-        } else if (i.hasCategory(Intent.CATEGORY_HOME) && !isFirstIntent) {
+            if (!i.getBooleanExtra(AppsKeyService.EXTRA_RECENTS, false)) {
+                openAllAppsDrawer()
+            } else if (!isRecentsMode) {
+                toggleRecentsMode()
+            } else {
+                closeOverlays()
+            }
+        } else if (i.hasCategory(Intent.CATEGORY_HOME) && !isFirstIntent && !hasTrailerReturn()) {
             showHome()
         }
         isFirstIntent = false
@@ -241,6 +248,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        restoreAfterTrailer()
         loadWeather()
         loadFootballMatches(openGrid = activeTab == "football")
         startFlamengoSmartPolling()
@@ -401,11 +409,21 @@ class MainActivity : AppCompatActivity() {
 
         btnDiscover.setOnClickListener {
             closeOverlays()
-            loadDiscover(reset = true)
+            showContentTab("discover")
+        }
+        btnDiscover.setOnLongClickListener {
+            closeOverlays()
+            loadNewTitles("discover")
+            true
         }
         btnTrending.setOnClickListener {
             closeOverlays()
-            loadTrending(reset = true)
+            showContentTab("trending")
+        }
+        btnTrending.setOnLongClickListener {
+            closeOverlays()
+            loadNewTitles("trending")
+            true
         }
         btnWatchLater.setOnClickListener {
             closeOverlays()
@@ -959,6 +977,9 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 delay(60_000L)
+                withContext(Dispatchers.Main) {
+                    if (activeTab == "football") renderFootballGrid()
+                }
             }
         }
     }
@@ -1014,9 +1035,8 @@ class MainActivity : AppCompatActivity() {
             sectionSubtitle.text = "Sem jogos marcados para hoje • Exibindo agenda próxima"
         }
 
-        val ordered = listToShow.sortedWith(
-            compareByDescending<FootballMatch> { FootballRepository.isFlamengoMatch(it) }.thenBy { it.time }
-        )
+        val ordered = listToShow.sortedBy { FootballRepository.sortKey(it) }
+        val focusedKey = footballGrid.focusedChild?.tag
         val matchedFla = FootballRepository.findMatchingFlamengoJson(footballMatches, currentFlamengoLive)
 
         footballGrid.removeAllViews()
@@ -1036,10 +1056,14 @@ class MainActivity : AppCompatActivity() {
 
         ordered.forEach { match ->
             val live = if (matchedFla != null && match.stableKey == matchedFla.stableKey) currentFlamengoLive else null
-            footballGrid.addView(buildFootballCard(match, live, FootballRepository.isFlamengoMatch(match), cardW, gap, showDate))
+            val card = buildFootballCard(match, live, FootballRepository.isFlamengoMatch(match), cardW, gap, showDate)
+            card.tag = match.stableKey
+            footballGrid.addView(card)
         }
 
-        if (hadFocus || firstRender) footballGrid.post { footballGrid.getChildAt(0)?.requestFocus() }
+        if (hadFocus || firstRender) footballGrid.post {
+            (footballGrid.findViewWithTag<View>(focusedKey) ?: footballGrid.getChildAt(0))?.requestFocus()
+        }
     }
 
     private fun makeMatchCardBg(isFla: Boolean, focused: Boolean): GradientDrawable =
@@ -1176,7 +1200,7 @@ class MainActivity : AppCompatActivity() {
         val statusText = when {
             live != null && live.isLive -> "● AO VIVO " + (live.elapsed?.let { "${it}'" } ?: live.statusShort)
             live != null && live.isFinished -> "ENCERRADO"
-            else -> if (!showDate && match.date.isNotBlank()) match.date else ""
+            else -> FootballRepository.statusByTime(match) ?: if (!showDate) match.date else ""
         }
 
         fun makeTeamBox(teamName: String, logoUrl: String): LinearLayout {
@@ -1460,6 +1484,105 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    /** Segurar OK na aba: busca títulos que ainda não apareceram. */
+    private fun loadNewTitles(tab: String) {
+        if (isLoadingMedia) return
+        isLoadingMedia = true
+        showToast("Buscando novos títulos...")
+        lifecycleScope.launch {
+            try {
+                val trending = tab == "trending"
+                val items = if (trending) trendingItems else discoverItems
+                val seen = prefs.getStringSet("seen_$tab", emptySet()).orEmpty().toMutableSet()
+                seen.addAll(items.map { it.id })
+                var page = prefs.getInt("page_$tab", 1)
+                val fresh = mutableListOf<MediaItem>()
+                var tries = 0
+                while (fresh.size < 15 && tries < 8) {
+                    tries++
+                    page++
+                    val got = if (trending) TmdbClient.fetchTrending(page) else TmdbClient.fetchDiscover(page)
+                    if (got.isEmpty()) {
+                        page = 0 // fim da lista ou falha: recomeça
+                        break
+                    }
+                    fresh.addAll(got.filter { seen.add(it.id) })
+                }
+                val editor = prefs.edit().putInt("page_$tab", page)
+                if (fresh.isEmpty()) {
+                    editor.remove("seen_$tab").apply()
+                    showToast("Nada novo agora. Segure OK novamente.")
+                    return@launch
+                }
+                editor.putStringSet("seen_$tab", seen).apply()
+                items.clear()
+                items.addAll(fresh)
+                if (trending) trendingPage = page else discoverPage = page
+                contentScroll.scrollTo(0, 0)
+                showContentTab(tab)
+                contentContainer.post { contentContainer.getChildAt(0)?.requestFocus() }
+            } finally {
+                isLoadingMedia = false
+            }
+        }
+    }
+
+    /** Guarda a lista e o título antes do trailer, mesmo que a TV encerre o launcher. */
+    private fun saveTrailerReturn(item: MediaItem) {
+        val list = when (activeTab) {
+            "trending" -> trendingItems.toList()
+            "discover" -> discoverItems.toList()
+            else -> emptyList()
+        }
+        val arr = JSONArray()
+        list.forEach {
+            arr.put(JSONArray(listOf(it.id, it.title, it.genre, it.rating, it.posterUrl, it.mediaType)))
+        }
+        prefs.edit()
+            .putString("return_tab", activeTab)
+            .putString("return_id", item.id)
+            .putString("return_list", arr.toString())
+            .putLong("return_at", System.currentTimeMillis())
+            .apply()
+    }
+
+    private fun hasTrailerReturn() =
+        System.currentTimeMillis() - prefs.getLong("return_at", 0L) < 15 * 60 * 1000L
+
+    private fun restoreAfterTrailer() {
+        if (!hasTrailerReturn()) return
+        prefs.edit().remove("return_at").apply()
+        val tab = prefs.getString("return_tab", null) ?: return
+        val id = prefs.getString("return_id", null) ?: return
+        val items: List<MediaItem> = if (tab == "watch_later") {
+            watchLaterStore.getAll()
+        } else {
+            val target = if (tab == "trending") trendingItems else discoverItems
+            if (target.none { it.id == id }) {
+                val arr = JSONArray(prefs.getString("return_list", "[]"))
+                target.clear()
+                for (i in 0 until arr.length()) {
+                    val a = arr.getJSONArray(i)
+                    target.add(MediaItem(a.getString(0), a.getString(1), a.getString(2), a.getString(3), a.getString(4), a.getString(5)))
+                }
+            }
+            target
+        }
+        val index = items.indexOfFirst { it.id == id }
+        if (index < 0) return
+        closeOverlays()
+        exitFootballChrome()
+        activeTab = tab
+        previousContentTab = tab
+        refreshNavPills()
+        sectionTitle.text = when (tab) {
+            "trending" -> "EM ALTA (PT-BR)"
+            "discover" -> "DESCUBRA"
+            else -> "ASSISTIR DEPOIS (${items.size})"
+        }
+        renderMediaList(items, tab != "watch_later", tab, index)
     }
 
     private fun showWatchLaterTab() {
@@ -1746,7 +1869,7 @@ class MainActivity : AppCompatActivity() {
 
         val options = mutableListOf<Pair<String, () -> Unit>>(
             "Assistir trailer" to { openTrailerForItem(item) },
-            (if (item.stremioType == "series") "Assistir série" else "Assistir filme") to { openInStremio(item) }
+            (if (item.stremioType == "series") "Assistir série" else "Assistir filme") to { openInNuvio(item) }
         )
         if (inWatchLater) {
             options.add("Marcar como assistido" to { markAsWatched(item) })
@@ -1785,7 +1908,7 @@ class MainActivity : AppCompatActivity() {
     private fun makeListItemBg(focused: Boolean): GradientDrawable = GradientDrawable().apply {
         cornerRadius = dp(12).toFloat()
         setColor(Color.parseColor(if (focused) "#CC2563EB" else "#22FFFFFF"))
-        if (focused) setStroke(dp(2), Color.WHITE)
+        if (focused) setStroke(dp(1), Color.WHITE)
     }
 
     /** Navegação D-pad explícita: o foco nunca sai da lista. */
@@ -1825,15 +1948,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun openInStremio(item: MediaItem) {
+    private fun openInNuvio(item: MediaItem) {
         lifecycleScope.launch {
             val imdbId = item.imdbId.takeIf { TmdbClient.isValidImdbId(it) }
                 ?: TmdbClient.fetchImdbId(item.mediaType, item.id)
             if (imdbId.isNotBlank()) watchLaterStore.updateImdbId(item.id, imdbId)
-            when (ExternalApps.openStremio(this@MainActivity, item.stremioType, imdbId)) {
+            when (ExternalApps.openNuvio(this@MainActivity, item.stremioType, imdbId)) {
                 ExternalApps.Result.OPENED -> Unit
-                ExternalApps.Result.APP_ONLY -> showToast("Procure “${item.title}” no Stremio")
-                ExternalApps.Result.FAILED -> showToast("Stremio não encontrado nesta TV")
+                ExternalApps.Result.APP_ONLY -> showToast("Procure “${item.title}” no Nuvio")
+                ExternalApps.Result.FAILED -> showToast("Nuvio não encontrado nesta TV")
             }
         }
     }
@@ -1851,6 +1974,7 @@ class MainActivity : AppCompatActivity() {
                     setPackage(VoiceCommandRouter.TIZENTUBE_PACKAGE)
                     addCategory(Intent.CATEGORY_BROWSABLE)
                 }
+                saveTrailerReturn(item)
                 if (tizenIntent.resolveActivity(packageManager) != null) {
                     startActivitySafe(tizenIntent)
                 } else {
@@ -2308,7 +2432,7 @@ class MainActivity : AppCompatActivity() {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = radiusPx
         setColor(Color.parseColor(if (focused) "#2E60A5FA" else "#00000000"))
-        if (focused) setStroke(dp(3), Color.parseColor(accentHex))
+        if (focused) setStroke((1.5f * resources.displayMetrics.density).toInt(), Color.parseColor(accentHex))
     }
 
     // Enquanto um overlay está aberto, o D-pad não alcança a tela de trás.

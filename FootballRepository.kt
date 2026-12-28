@@ -291,6 +291,39 @@ object FootballRepository {
         return null
     }
 
+    private fun kickoffMs(m: FootballMatch): Long? {
+        val t = Regex("(\\d{1,2})\\s*[:hH]\\s*(\\d{2})?").find(m.time) ?: return null
+        val cal = Calendar.getInstance(tzBr)
+        if (isMatchToday(m) == false) {
+            if (m.date.lowercase(localePtBr).contains("amanh")) {
+                cal.add(Calendar.DAY_OF_MONTH, 1)
+            } else {
+                val (day, month) = parseMatchDayMonth(m.date) ?: return null
+                val now = cal.get(Calendar.MONTH)
+                cal.set(Calendar.MONTH, month - 1)
+                cal.set(Calendar.DAY_OF_MONTH, day)
+                if (month - 1 - now < -6) cal.add(Calendar.YEAR, 1)
+            }
+        }
+        cal.set(Calendar.HOUR_OF_DAY, t.groupValues[1].toInt())
+        cal.set(Calendar.MINUTE, t.groupValues[2].toIntOrNull() ?: 0)
+        cal.set(Calendar.SECOND, 0)
+        return cal.timeInMillis
+    }
+
+    fun sortKey(m: FootballMatch): Long = kickoffMs(m) ?: Long.MAX_VALUE
+
+    /** Estimativa pelo horário (Brasília): um jogo dura cerca de 2h15 com intervalo. */
+    fun statusByTime(m: FootballMatch): String? {
+        val start = kickoffMs(m) ?: return null
+        val elapsed = System.currentTimeMillis() - start
+        return when {
+            elapsed < 0 -> null
+            elapsed < 135 * 60 * 1000L -> "● EM ANDAMENTO"
+            else -> "ENCERRADO"
+        }
+    }
+
     fun parseFlamengoLiveJson(raw: String): FlamengoLiveState? = try {
         val o = JSONObject(raw)
         FlamengoLiveState(

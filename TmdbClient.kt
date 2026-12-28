@@ -17,14 +17,14 @@ data class MediaItem(
     val provider: String = "",
     val imdbId: String = ""
 ) {
-    /** Tipo no formato do Stremio ("tv" do TMDB vira "series"). */
+    /** Tipo no formato dos links de detalhe ("tv" do TMDB vira "series"). */
     val stremioType: String
         get() = if (mediaType == "tv" || mediaType == "series") "series" else "movie"
 }
 
 object TmdbClient {
 
-    private const val API_KEY = "88ab10d8327906f1ddb4f57507786128"
+    private val API_KEY: String = BuildConfig.TMDB_API_KEY
 
     private val genreMap = mapOf(
         28 to "Ação", 12 to "Aventura", 16 to "Animação", 35 to "Comédia",
