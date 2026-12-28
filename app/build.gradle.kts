@@ -14,9 +14,16 @@ android {
         versionCode = 2
         versionName = "1.1"
 
+        buildConfigField("String", "TMDB_API_KEY", "\"${System.getenv("TMDB_API_KEY") ?: ""}\"")
+        buildConfigField("String", "API_FOOTBALL_KEY", "\"${System.getenv("API_FOOTBALL_KEY") ?: ""}\"")
+
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")
         }
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     signingConfigs {
