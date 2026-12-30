@@ -31,20 +31,34 @@ object TmdbClient {
         80 to "Crime", 99 to "Documentário", 18 to "Drama", 10751 to "Família",
         14 to "Fantasia", 36 to "História", 27 to "Terror", 10402 to "Música",
         9648 to "Mistério", 10749 to "Romance", 878 to "Ficção", 10770 to "TV",
-        53 to "Suspense", 10752 to "Guerra", 37 to "Faroeste"
+        53 to "Suspense", 10752 to "Guerra", 37 to "Faroeste",
+        10759 to "Ação e Aventura", 10762 to "Infantil", 10765 to "Ficção e Fantasia",
+        10766 to "Novela", 10768 to "Guerra e Política"
     )
 
     suspend fun fetchTrending(page: Int = 1): List<MediaItem> =
-        fetchList(
-            url = "https://api.themoviedb.org/3/trending/all/day?api_key=$API_KEY&language=pt-BR&page=${page.coerceAtLeast(1)}",
-            defaultMediaType = "movie"
+        fetchTrending(page, tv = false) + fetchTrending(page, tv = true)
+
+    suspend fun fetchTrending(page: Int, tv: Boolean): List<MediaItem> {
+        val type = if (tv) "tv" else "movie"
+        return fetchList(
+            url = "https://api.themoviedb.org/3/trending/$type/day?api_key=$API_KEY&language=pt-BR&page=${page.coerceAtLeast(1)}",
+            defaultMediaType = type
         )
+    }
 
     suspend fun fetchDiscover(page: Int = 1): List<MediaItem> =
-        fetchList(
-            url = "https://api.themoviedb.org/3/discover/movie?api_key=$API_KEY&language=pt-BR&sort_by=popularity.desc&page=${page.coerceAtLeast(1)}",
-            defaultMediaType = "movie"
+        fetchDiscover(page, tv = false) + fetchDiscover(page, tv = true)
+
+    suspend fun fetchDiscover(page: Int, tv: Boolean): List<MediaItem> {
+        val type = if (tv) "tv" else "movie"
+        // Nas séries, deixa de fora noticiários, reality shows e programas de entrevista
+        val filter = if (tv) "&without_genres=10763,10764,10767" else ""
+        return fetchList(
+            url = "https://api.themoviedb.org/3/discover/$type?api_key=$API_KEY&language=pt-BR&sort_by=popularity.desc$filter&page=${page.coerceAtLeast(1)}",
+            defaultMediaType = type
         )
+    }
 
     private val imdbRegex = Regex("tt\\d{5,}")
 
