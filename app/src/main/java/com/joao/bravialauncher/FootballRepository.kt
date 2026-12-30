@@ -75,6 +75,8 @@ object FootballRepository {
 
     const val MATCHES_URL =
         "https://raw.githubusercontent.com/juniormarcelogomes-crypto/guia-de-transmissoes/main/jogos.json"
+    // Sem link no guia, abre a página de lives do canal
+    private const val CAZETV_URL = "https://www.youtube.com/@CazeTV/streams"
     const val FLAMENGO_TEAM_ID = 127
     const val FLAMENGO_LOGO_URL = "https://media.api-sports.io/football/teams/127.png"
 
@@ -155,8 +157,10 @@ object FootballRepository {
                     awayLogo = obj.optString("away_logo").ifBlank { obj.optString("awayLogo") }.trim(),
                     leagueLogo = obj.optString("league_logo").ifBlank { obj.optString("leagueLogo") }.trim(),
                     youtubeLiveUrl = optText(obj, "youtubeLiveUrl"),
-                    youtubeChannelUrl = optText(obj, "youtubeChannelUrl"),
+                    youtubeChannelUrl = optText(obj, "youtubeChannelUrl")
+                        ?: CAZETV_URL.takeIf { channels.any { normName(it) == "cazetv" } },
                     youtubeBroadcaster = optText(obj, "youtubeBroadcaster")
+                        ?: "CazéTV".takeIf { channels.any { normName(it) == "cazetv" } }
                 )
                 if (seenKeys.add(match.stableKey)) {
                     out.add(match)

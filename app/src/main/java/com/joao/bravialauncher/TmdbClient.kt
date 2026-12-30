@@ -55,7 +55,7 @@ object TmdbClient {
         // Nas séries, deixa de fora noticiários, reality shows e programas de entrevista
         val filter = if (tv) "&without_genres=10763,10764,10767" else ""
         return fetchList(
-            url = "https://api.themoviedb.org/3/discover/$type?api_key=$API_KEY&language=pt-BR&sort_by=popularity.desc$filter&page=${page.coerceAtLeast(1)}",
+            url = "https://api.themoviedb.org/3/discover/$type?api_key=$API_KEY&language=pt-BR&sort_by=popularity.desc&watch_region=BR&with_watch_monetization_types=flatrate$filter&page=${page.coerceAtLeast(1)}",
             defaultMediaType = type
         )
     }
@@ -179,6 +179,8 @@ object TmdbClient {
                     val mediaType = obj.optString("media_type").ifBlank { defaultMediaType }
 
                     if (mediaType == "person") continue
+                    // Oculta títulos em japonês, chinês (inclui cantonês) e hindi
+                    if (obj.optString("original_language") in setOf("ja", "zh", "cn", "hi")) continue
 
                     out.add(
                         MediaItem(

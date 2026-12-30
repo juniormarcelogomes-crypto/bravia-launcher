@@ -513,10 +513,6 @@ class MainActivity : AppCompatActivity() {
         val items = listOf(
             "football" to "Futebol",
             "mic" to "Comando de voz",
-            "recents" to "Apps recentes",
-            "cache" to "Limpar cache",
-            "wifi" to "Wi-Fi",
-            "hdmi" to "Entradas HDMI",
             "config" to "Configurações"
         )
 
@@ -546,18 +542,7 @@ class MainActivity : AppCompatActivity() {
                 when (kind) {
                     "football" -> toggleFootballView()
                     "mic" -> triggerVoiceCommand()
-                    "recents" -> toggleRecentsMode()
-                    "cache" -> clearAppCache()
-                    "wifi" -> startActivitySafe(Intent(Settings.ACTION_WIFI_SETTINGS))
-                    "hdmi" -> toggleHdmiBar()
-                    "config" -> startActivitySafe(Intent(Settings.ACTION_SETTINGS))
-                }
-            }
-
-            if (kind == "config") {
-                container.setOnLongClickListener {
-                    showPlayerSettings()
-                    true
+                    "config" -> showToolsMenu()
                 }
             }
 
@@ -1637,8 +1622,10 @@ class MainActivity : AppCompatActivity() {
         val savedIds = watchLaterStore.getAll().map { it.id }.toSet()
 
         fun addRow(label: String?, rowItems: List<MediaItem>, tv: Boolean) {
+        var labelView: View? = null
         if (label != null) {
             contentContainer.addView(TextView(this).apply {
+                labelView = this
                 text = label
                 setTextColor(Color.parseColor("#CBDCE0"))
                 textSize = 11f
@@ -1664,7 +1651,7 @@ class MainActivity : AppCompatActivity() {
         rowItems.forEach { item ->
             val radiusPx = dp(14).toFloat()
             val card = FrameLayout(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(104), dp(150)).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(118), dp(170)).apply {
                     rightMargin = dp(10)
                 }
                 tag = item.id
@@ -1738,70 +1725,13 @@ class MainActivity : AppCompatActivity() {
                 })
             }
 
-            val metaBox = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(9), dp(8), dp(9), dp(8))
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(Color.parseColor("#9906171C"), Color.parseColor("#EE051217"))
-                )
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.BOTTOM
-                )
-            }
-            val titleView = TextView(this).apply {
-                text = item.title
-                setTextColor(Color.WHITE)
-                textSize = 12.2f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                isSingleLine = true
-                marqueeRepeatLimit = -1
-                ellipsize = TextUtils.TruncateAt.END
-            }
-            metaBox.addView(titleView)
-            val typeLabel = if (item.mediaType == "tv") "Série" else "Filme"
-            metaBox.addView(TextView(this).apply {
-                text = "$typeLabel • ${item.genre} • ★ ${item.rating}"
-                setTextColor(Color.parseColor("#CBDCE0"))
-                textSize = 9.8f
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            })
-
-            val initialProvider = item.provider.ifBlank { providerCache[item.id].orEmpty() }
-            val providerView = TextView(this).apply {
-                text = initialProvider
-                visibility = if (initialProvider.isNotBlank()) View.VISIBLE else View.GONE
-                setTextColor(Color.parseColor("#60A5FA"))
-                textSize = 9.4f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                tag = item.id
-            }
-            metaBox.addView(providerView)
-
-            if (initialProvider.isBlank() && !providerCache.containsKey(item.id)) {
-                lifecycleScope.launch {
-                    val providerName = TmdbClient.fetchStreamingProviderBR(item.mediaType, item.id)
-                    providerCache[item.id] = providerName
-                    if (providerName.isNotBlank() && providerView.tag == item.id) {
-                        providerView.text = providerName
-                        providerView.visibility = View.VISIBLE
-                    }
-                }
-            }
-            card.addView(metaBox)
-
+            card.contentDescription = item.title
             card.setOnFocusChangeListener { v, hasFocus ->
                 (v as FrameLayout).foreground = makeCardBorder(focused = hasFocus, radiusPx = radiusPx)
-                // Título longo rola enquanto o pôster está selecionado
-                titleView.ellipsize = if (hasFocus) TextUtils.TruncateAt.MARQUEE else TextUtils.TruncateAt.END
-                titleView.isSelected = hasFocus
-                if (hasFocus && item.posterUrl.isNotEmpty()) {
-                    updateBlurredBackground(item.posterUrl)
+                if (hasFocus) {
+                    showHighlight(item)
+                    if (item.posterUrl.isNotEmpty()) updateBlurredBackground(item.posterUrl)
+                    contentScroll.post { contentScroll.smoothScrollTo(0, labelView?.top ?: 0) }
                 }
                 val s = if (hasFocus) 1.055f else 1.0f
                 v.animate().scaleX(s).scaleY(s).setDuration(120).start()
@@ -1831,7 +1761,7 @@ class MainActivity : AppCompatActivity() {
             val moreCard = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(dp(90), dp(150)).apply { rightMargin = dp(8) }
+                layoutParams = LinearLayout.LayoutParams(dp(90), dp(170)).apply { rightMargin = dp(8) }
                 isFocusable = true
                 isFocusableInTouchMode = true
                 background = GradientDrawable().apply {
@@ -1874,8 +1804,30 @@ class MainActivity : AppCompatActivity() {
 
         val focusId = focusIndex?.let { items.getOrNull(it)?.id }
         contentContainer.post {
+            // Cada fileira ocupa a área inteira: a próxima só aparece ao descer
+            if (mode != "watch_later") mediaRows().forEach { it.minimumHeight = contentScroll.height }
             mediaRows().forEach { it.scrollTo(scrollPositions[it.tag] ?: 0, 0) }
             if (focusId != null) contentContainer.findViewWithTag<View>(focusId)?.requestFocus()
+        }
+    }
+
+    private fun showHighlight(item: MediaItem) {
+        val type = if (item.stremioType == "series") "Série" else "Filme"
+        val base = "$type • ${item.genre} • ★ ${item.rating}"
+        fun show(provider: String) {
+            sectionSubtitle.text = if (provider.isBlank()) base else "$base • $provider"
+        }
+        sectionTitle.text = item.title
+        sectionSubtitle.visibility = View.VISIBLE
+        sectionSubtitle.tag = item.id
+        val known = item.provider.ifBlank { providerCache[item.id].orEmpty() }
+        show(known)
+        if (known.isBlank() && !providerCache.containsKey(item.id)) {
+            lifecycleScope.launch {
+                val provider = TmdbClient.fetchStreamingProviderBR(item.mediaType, item.id)
+                providerCache[item.id] = provider
+                if (sectionSubtitle.tag == item.id) show(provider)
+            }
         }
     }
 
@@ -2038,6 +1990,23 @@ class MainActivity : AppCompatActivity() {
 
     private val useStremio get() = prefs.getBoolean("use_stremio", false)
     private val useSmartTube get() = prefs.getBoolean("use_smarttube", false)
+
+    private fun showToolsMenu() {
+        val options = arrayOf("Apps recentes", "Limpar cache", "Wi-Fi", "Entradas HDMI", "Reprodutores", "Configurações da TV")
+        AlertDialog.Builder(this)
+            .setTitle("Ajustes")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> toggleRecentsMode()
+                    1 -> clearAppCache()
+                    2 -> startActivitySafe(Intent(Settings.ACTION_WIFI_SETTINGS))
+                    3 -> toggleHdmiBar()
+                    4 -> showPlayerSettings()
+                    else -> startActivitySafe(Intent(Settings.ACTION_SETTINGS))
+                }
+            }
+            .show()
+    }
 
     private fun showPlayerSettings() {
         val options = arrayOf(
@@ -2833,7 +2802,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun openHdmiBar() {
         closeAppsDrawer()
-        val anchor = utilityViews["hdmi"] ?: return
+        val anchor = utilityViews["config"] ?: return
         lockBackgroundFocus()
         focusBeforeOverlay = anchor
         hdmiBarOverlay.removeAllViews()
