@@ -456,53 +456,12 @@ object BrandLogos {
                 c.drawLine(s*0.46f, s*0.46f, s*0.6f, s*0.54f, stroke)
                 android.graphics.Path().let { p -> p.moveTo(s*0.6f, s*0.6f); p.lineTo(s*0.92f, s*0.6f); p.lineTo(s*0.92f, s*0.95f); p.lineTo(s*0.76f, s*0.83f); p.lineTo(s*0.6f, s*0.95f); p.lineTo(s*0.6f, s*0.6f); c.drawPath(p, fill) }
             }
-            "football" -> {
-                // Bola de futebol monocromática limpa
-                c.drawCircle(cx, cy, r, stroke)
-                val pent = Path()
-                val pr = r * 0.38f
-                for (i in 0 until 5) {
-                    val a = Math.toRadians((i * 72 - 90).toDouble())
-                    val px = cx + (Math.cos(a) * pr).toFloat()
-                    val py = cy + (Math.sin(a) * pr).toFloat()
-                    if (i == 0) pent.moveTo(px, py) else pent.lineTo(px, py)
-                    val ox = cx + (Math.cos(a) * r).toFloat()
-                    val oy = cy + (Math.sin(a) * r).toFloat()
-                    c.drawLine(px, py, ox, oy, stroke.apply { strokeWidth = sw * 0.85f })
-                }
-                pent.close()
-                c.drawPath(pent, fill)
-                stroke.strokeWidth = sw
-            }
             "mic" -> {
                 val cap = RectF(cx - s * 0.14f, s * 0.14f, cx + s * 0.14f, s * 0.56f)
                 c.drawRoundRect(cap, s * 0.14f, s * 0.14f, stroke)
                 c.drawArc(RectF(cx - s * 0.26f, s * 0.30f, cx + s * 0.26f, s * 0.72f), 0f, 180f, false, stroke)
                 c.drawLine(cx, s * 0.72f, cx, s * 0.86f, stroke)
                 c.drawLine(cx - s * 0.15f, s * 0.86f, cx + s * 0.15f, s * 0.86f, stroke)
-            }
-            "recents" -> {
-                // Ícone de multitarefas (cartões sobrepostos estilo Google TV)
-                val back = RectF(s * 0.26f, s * 0.18f, s * 0.84f, s * 0.64f)
-                c.drawRoundRect(back, s * 0.08f, s * 0.08f, stroke)
-                val front = RectF(s * 0.16f, s * 0.34f, s * 0.72f, s * 0.80f)
-                val clear = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.TRANSPARENT }
-                c.drawRoundRect(front, s * 0.08f, s * 0.08f, clear)
-                c.drawRoundRect(front, s * 0.08f, s * 0.08f, stroke)
-            }
-            "cache" -> {
-                // Ícone de limpar cache (lixeira/borracha limpa + faísca)
-                c.drawLine(s * 0.22f, s * 0.30f, s * 0.78f, s * 0.30f, stroke)
-                c.drawLine(s * 0.40f, s * 0.20f, s * 0.60f, s * 0.20f, stroke)
-                val body = Path().apply {
-                    moveTo(s * 0.28f, s * 0.30f)
-                    lineTo(s * 0.33f, s * 0.82f)
-                    lineTo(s * 0.67f, s * 0.82f)
-                    lineTo(s * 0.72f, s * 0.30f)
-                }
-                c.drawPath(body, stroke)
-                c.drawLine(s * 0.44f, s * 0.44f, s * 0.44f, s * 0.69f, stroke)
-                c.drawLine(s * 0.56f, s * 0.44f, s * 0.56f, s * 0.69f, stroke)
             }
             "wifi" -> {
                 val baseY = s * 0.76f
@@ -538,12 +497,6 @@ object BrandLogos {
                     val y2 = cy + (Math.sin(a) * outerR).toFloat()
                     c.drawLine(x1, y1, x2, y2, stroke)
                 }
-            }
-            "bookmark_clock" -> {
-                // Ícone de relógio/marcador para "ASSISTIR DEPOIS"
-                c.drawCircle(cx, cy, r, stroke)
-                c.drawLine(cx, cy, cx, cy - r * 0.52f, stroke)
-                c.drawLine(cx, cy, cx + r * 0.46f, cy + r * 0.18f, stroke)
             }
             "play" -> {
                 val path = Path().apply {

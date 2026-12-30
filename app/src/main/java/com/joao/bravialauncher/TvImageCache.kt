@@ -3,10 +3,13 @@ package com.joao.bravialauncher
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
 object TvImageCache {
+
+    private const val MAX_IMAGE_BYTES = 4 * 1024 * 1024
 
     private val maxKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt().coerceAtLeast(16 * 1024)
 
@@ -58,13 +61,30 @@ object TvImageCache {
         }
         return try {
             if (conn.responseCode !in 200..299) return null
-            val bytes = conn.inputStream.use { it.readBytes() }
+            if (conn.contentLength > MAX_IMAGE_BYTES) return null
+            val bytes = readLimitedBytes(conn.inputStream, MAX_IMAGE_BYTES) ?: return null
             if (bytes.isEmpty()) return null
             decodeSampled(bytes, maxSidePx)
         } catch (_: Exception) {
             null
         } finally {
             conn.disconnect()
+        }
+    }
+
+    private fun readLimitedBytes(input: java.io.InputStream, maxBytes: Int): ByteArray? {
+        input.use { stream ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8 * 1024)
+            var total = 0
+            while (true) {
+                val read = stream.read(buf)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes) return null
+                out.write(buf, 0, read)
+            }
+            return out.toByteArray()
         }
     }
 

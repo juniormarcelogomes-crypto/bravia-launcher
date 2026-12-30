@@ -31,11 +31,14 @@
         <package android:name="com.globo.globotv" />
         <package android:name="com.nuvio.tv" />
         <package android:name="com.nuvio.app" />
+        <package android:name="com.stremio.one" />
+        <package android:name="org.smarttube.stable" />
+        <package android:name="org.smarttube.beta" />
         <package android:name="io.gh.reisxd.tizentube.cobalt" />
     </queries>
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:label="Bravia Launcher"
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="false">

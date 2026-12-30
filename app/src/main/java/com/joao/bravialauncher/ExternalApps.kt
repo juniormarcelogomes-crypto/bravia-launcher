@@ -3,6 +3,7 @@ package com.joao.bravialauncher
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 
 /** Abertura de conteúdo em apps externos (Nuvio e YouTube/TizenTube). */
 object ExternalApps {
@@ -24,7 +25,7 @@ object ExternalApps {
         return if (app != null && tryStart(context, app)) Result.APP_ONLY else Result.FAILED
     }
 
-    private val SMARTTUBE_PACKAGES = listOf(
+    internal val SMARTTUBE_PACKAGES = listOf(
         "org.smarttube.stable", "org.smarttube.beta",
         "com.liskovsoft.smarttubetv.beta", "com.teamsmart.videomanager.tv"
     )
@@ -53,25 +54,26 @@ object ExternalApps {
     }
 
     /** Live do jogo; sem ela, a página de lives do canal. */
-    fun openYouTube(context: Context, match: FootballMatch, smartTube: Boolean): Boolean {
+    fun openYouTube(context: Context, match: FootballMatch, smartTube: Boolean): Result {
         val url = listOfNotNull(match.youtubeLiveUrl, match.youtubeChannelUrl)
-            .firstOrNull { isYouTubeUrl(it) } ?: return false
-        return openVideo(context, url, smartTube) != Result.FAILED
+            .firstOrNull { isYouTubeUrl(it) } ?: return Result.FAILED
+        return openVideo(context, url, smartTube)
     }
 
     // O jogos.json é remoto: só aceita links https do próprio YouTube.
     private fun isYouTubeUrl(url: String): Boolean {
         val uri = Uri.parse(url)
         val host = uri.host?.lowercase() ?: return false
-        return uri.scheme == "https" &&
+        return uri.scheme?.equals("https", ignoreCase = true) == true &&
             (host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com"))
     }
 
     private fun tryStart(context: Context, intent: Intent): Boolean = try {
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         true
-    } catch (_: Exception) {
+    } catch (e: Exception) {
         // ActivityNotFoundException ou SecurityException
+        Log.w("ExternalApps", "Falha ao abrir ${intent.action} (${intent.`package`}): ${e.javaClass.simpleName}: ${e.message}")
         false
     }
 }

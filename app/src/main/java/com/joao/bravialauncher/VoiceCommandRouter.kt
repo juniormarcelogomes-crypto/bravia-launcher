@@ -27,7 +27,7 @@ object VoiceCommandRouter {
         return decomposed.lowercase().trim()
     }
 
-    fun route(context: Context, rawSpokenText: String): VoiceRouteResult {
+    fun route(context: Context, rawSpokenText: String, smartTube: Boolean = false): VoiceRouteResult {
         val cleanQuery = rawSpokenText.trim()
         if (cleanQuery.isEmpty()) return VoiceRouteResult.EmptyQuery
 
@@ -40,10 +40,38 @@ object VoiceCommandRouter {
             normalized.contains("novela") -> {
                 openExactPackage(context, GLOBOPLAY_PACKAGE, "Globoplay", cleanQuery)
             }
+            smartTube -> {
+                openSmartTubeOrTizenTubeSearch(context, cleanQuery)
+            }
             else -> {
                 openTizenTubeSearch(context, cleanQuery)
             }
         }
+    }
+
+    private fun openSmartTubeOrTizenTubeSearch(context: Context, query: String): VoiceRouteResult {
+        val searchUrl = Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(query))
+        for (pkg in ExternalApps.SMARTTUBE_PACKAGES) {
+            val mediaSearchIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                setPackage(pkg)
+                putExtra(SearchManager.QUERY, query)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (tryStartIfResolvable(context, mediaSearchIntent)) {
+                return VoiceRouteResult.Opened("SmartTube", query)
+            }
+            val viewSearchIntent = Intent(Intent.ACTION_VIEW, searchUrl).apply {
+                setPackage(pkg)
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (tryStartIfResolvable(context, viewSearchIntent)) {
+                return VoiceRouteResult.Opened("SmartTube", query)
+            }
+            val direct = openExactPackage(context, pkg, "SmartTube", query)
+            if (direct is VoiceRouteResult.Opened) return direct
+        }
+        return openTizenTubeSearch(context, query)
     }
 
     private fun openExactPackage(

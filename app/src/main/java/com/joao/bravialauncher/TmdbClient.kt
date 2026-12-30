@@ -1,6 +1,8 @@
 package com.joao.bravialauncher
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -36,8 +38,11 @@ object TmdbClient {
         10766 to "Novela", 10768 to "Guerra e Política"
     )
 
-    suspend fun fetchTrending(page: Int = 1): List<MediaItem> =
-        fetchTrending(page, tv = false) + fetchTrending(page, tv = true)
+    suspend fun fetchTrending(page: Int = 1): List<MediaItem> = coroutineScope {
+        val movies = async { fetchTrending(page, tv = false) }
+        val series = async { fetchTrending(page, tv = true) }
+        movies.await() + series.await()
+    }
 
     suspend fun fetchTrending(page: Int, tv: Boolean): List<MediaItem> {
         val type = if (tv) "tv" else "movie"
@@ -47,8 +52,11 @@ object TmdbClient {
         )
     }
 
-    suspend fun fetchDiscover(page: Int = 1): List<MediaItem> =
-        fetchDiscover(page, tv = false) + fetchDiscover(page, tv = true)
+    suspend fun fetchDiscover(page: Int = 1): List<MediaItem> = coroutineScope {
+        val movies = async { fetchDiscover(page, tv = false) }
+        val series = async { fetchDiscover(page, tv = true) }
+        movies.await() + series.await()
+    }
 
     suspend fun fetchDiscover(page: Int, tv: Boolean): List<MediaItem> {
         val type = if (tv) "tv" else "movie"
@@ -67,6 +75,7 @@ object TmdbClient {
     /** Busca o IMDb ID via external_ids; retorna "" se não houver ou em caso de falha. */
     suspend fun fetchImdbId(mediaType: String, id: String): String =
         withContext(Dispatchers.IO) {
+            if (API_KEY.isBlank()) return@withContext ""
             try {
                 val cleanId = id.substringAfterLast("_").filter { it.isDigit() }
                 if (cleanId.isBlank()) return@withContext ""
@@ -85,7 +94,7 @@ object TmdbClient {
             try {
                 val cleanId = id.substringAfterLast("_").filter { it.isDigit() }
                 if (cleanId.isBlank()) return@withContext ""
-                val safeType = if (mediaType == "tv") "tv" else "movie"
+                val safeType = if (mediaType == "tv" || mediaType == "series") "tv" else "movie"
                 val json = getJson(
                     "https://api.themoviedb.org/3/$safeType/$cleanId/watch/providers?api_key=$API_KEY"
                 ) ?: return@withContext ""
@@ -112,7 +121,7 @@ object TmdbClient {
                 val cleanId = id.substringAfterLast("_").filter { it.isDigit() }
                 if (cleanId.isBlank()) return@withContext null to null
 
-                val safeType = if (mediaType == "tv") "tv" else "movie"
+                val safeType = if (mediaType == "tv" || mediaType == "series") "tv" else "movie"
                 val endpoints = listOf(
                     "https://api.themoviedb.org/3/$safeType/$cleanId/videos?api_key=$API_KEY&language=pt-BR",
                     "https://api.themoviedb.org/3/$safeType/$cleanId/videos?api_key=$API_KEY"

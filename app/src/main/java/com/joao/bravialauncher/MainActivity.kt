@@ -2,7 +2,6 @@ package com.joao.bravialauncher
 
 import android.Manifest
 import android.app.ActivityManager
-import android.app.AlertDialog
 import android.app.Dialog
 import android.content.Context
 import android.content.Intent
@@ -41,6 +40,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -122,6 +122,7 @@ class MainActivity : AppCompatActivity() {
     private var isLoadingMedia = false
     private var bgRequestedUrl: String? = null
     private val providerCache = mutableMapOf<String, String>()
+    private val imdbCache = mutableMapOf<String, String>()
 
     // Dock / organização / multitarefas
     private val recentPackages = mutableListOf<String>()
@@ -131,6 +132,7 @@ class MainActivity : AppCompatActivity() {
 
     // Futebol
     private val footballMatches = mutableListOf<FootballMatch>()
+    private var cachedFixtures: List<FixtureSnapshot> = emptyList()
     private var flamengoPollingJob: Job? = null
     private var currentFlamengoLive: FlamengoLiveState? = null
     private val apiFootballKey = BuildConfig.API_FOOTBALL_KEY
@@ -186,7 +188,14 @@ class MainActivity : AppCompatActivity() {
         rebuildDock()
 
         loadWeather()
+        cachedFixtures = FootballRepository.loadCachedFixtures(prefs)
         if (!hasTrailerReturn()) showHome()
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                handleBackNavigation()
+            }
+        })
 
         addOnNewIntentListener { handleLauncherIntent(it) }
         handleLauncherIntent(intent)
@@ -248,7 +257,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        restoreAfterTrailer()
+        val restored = restoreAfterTrailer()
+        if (!restored && activeTab != "football" && discoverItems.isEmpty() && trendingItems.isEmpty() && activeTab != "watch_later") {
+            showHome()
+        }
         loadWeather()
         loadFootballMatches(openGrid = activeTab == "football")
         startFlamengoSmartPolling()
@@ -589,6 +601,7 @@ class MainActivity : AppCompatActivity() {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor(fillColor))
                 if (focused || active) {
+                    setStroke(dp(1), Color.parseColor(strokeColor))
                 }
             }
             val iconColor = when {
@@ -869,7 +882,6 @@ class MainActivity : AppCompatActivity() {
         } else {
             sectionTitle.text = "FUTEBOL"
             sectionSubtitle.visibility = View.GONE
-            sectionSubtitle.text = "Carregando jogos do dia..."
         }
         loadFootballMatches(openGrid = true)
     }
@@ -940,7 +952,6 @@ class MainActivity : AppCompatActivity() {
                 val recentAfter = ts != null && ts <= now && (now - ts) <= threeH
                 val stale = ts != null && (now - ts) > threeH
 
-                val useTodayQuery = isLiveMatch || soonBefore || recentAfter
                 val minIntervalMs = when {
                     isLiveMatch -> 3 * 60 * 1000L
                     nearKickoff -> 5 * 60 * 1000L
@@ -956,25 +967,27 @@ class MainActivity : AppCompatActivity() {
                         apiFootballKey = apiFootballKey,
                         dayKey = dayKey,
                         currentCount = countToday,
-                        nowMs = now,
-                        useTodayQuery = useTodayQuery
+                        nowMs = now
                     )
+                    val updatedFixtures = FootballRepository.loadCachedFixtures(prefs)
+                    val fixturesChanged = updatedFixtures != cachedFixtures
+                    if (fixturesChanged) {
+                        cachedFixtures = updatedFixtures
+                    }
                     if (fresh != null) {
                         currentFlamengoLive = fresh
                         prefs.edit().putString("flamengo_live_cache", fresh.toJson()).apply()
+                    }
+                    if (fresh != null || fixturesChanged) {
                         withContext(Dispatchers.Main) {
-                            if (activeTab == "football") {
+                            renderFlamengoWidget()
+                            if (activeTab == "football" && fixturesChanged) {
                                 renderFootballGrid()
-                            } else {
-                                renderFlamengoWidget()
                             }
                         }
                     }
                 }
                 delay(60_000L)
-                withContext(Dispatchers.Main) {
-                    if (activeTab == "football") renderFootballGrid()
-                }
             }
         }
     }
@@ -1021,13 +1034,11 @@ class MainActivity : AppCompatActivity() {
             showDate = false
             sectionTitle.text = "JOGOS DE HOJE (${todayList.size})"
             sectionSubtitle.visibility = View.GONE
-            sectionSubtitle.text = ""
         } else {
             listToShow = upcoming.take(24)
             showDate = true
             sectionTitle.text = "FUTEBOL • PRÓXIMOS JOGOS"
             sectionSubtitle.visibility = View.GONE
-            sectionSubtitle.text = "Sem jogos marcados para hoje • Exibindo agenda próxima"
         }
 
         val ordered = listToShow.sortedBy { FootballRepository.sortKey(it) }
@@ -1050,8 +1061,10 @@ class MainActivity : AppCompatActivity() {
         val cardW = ((availPx - gap * cols) / cols).coerceAtLeast(dp(200))
 
         ordered.forEach { match ->
-            val live = if (matchedFla != null && match.stableKey == matchedFla.stableKey) currentFlamengoLive else null
-            val card = buildFootballCard(match, live, FootballRepository.isFlamengoMatch(match), cardW, gap, showDate)
+            val isFla = FootballRepository.isFlamengoMatch(match)
+            val live = if (isFla && matchedFla != null && match.stableKey == matchedFla.stableKey) currentFlamengoLive else null
+            val fixture = if (!isFla) FootballRepository.findMatchingFixture(match, cachedFixtures) else null
+            val card = buildFootballCard(match, live, fixture, isFla, cardW, gap, showDate)
             card.tag = match.stableKey
             footballGrid.addView(card)
         }
@@ -1076,11 +1089,13 @@ class MainActivity : AppCompatActivity() {
                 isFla -> "#883B82F6"
                 else -> "#2EFFFFFF"
             }
+            setStroke(strokeW, Color.parseColor(strokeColor))
         }
 
     private fun buildFootballCard(
         match: FootballMatch,
         live: FlamengoLiveState?,
+        fixture: FixtureSnapshot?,
         isFla: Boolean,
         cardW: Int,
         gap: Int,
@@ -1188,13 +1203,25 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#18FFFFFF"))
         })
 
-        // Centro: escudos reais dos clubes + horário ou placar/status ao vivo
-        val showScore = live != null && (live.isLive || live.isFinished) &&
+        // Centro: escudos reais dos clubes + horário ou placar/status ao vivo/final
+        val fixtureReversed = fixture != null && FootballRepository.isFixtureReversed(match, fixture)
+        val fixtureHomeGoals = if (fixtureReversed) fixture?.awayGoals else fixture?.homeGoals
+        val fixtureAwayGoals = if (fixtureReversed) fixture?.homeGoals else fixture?.awayGoals
+
+        val showFlaScore = live != null && (live.isLive || live.isFinished) &&
             live.homeGoals != null && live.awayGoals != null
-        val centerMain = if (showScore) "${live?.homeGoals} × ${live?.awayGoals}" else match.time.ifBlank { "--:--" }
+        val showOtherScore = !isFla && fixture != null && (fixture.isLive || fixture.isFinished) &&
+            fixtureHomeGoals != null && fixtureAwayGoals != null
+        val centerMain = when {
+            showFlaScore -> "${live?.homeGoals} × ${live?.awayGoals}"
+            showOtherScore -> "$fixtureHomeGoals × $fixtureAwayGoals"
+            else -> match.time.ifBlank { "--:--" }
+        }
         val statusText = when {
             live != null && live.isLive -> "● AO VIVO " + (live.elapsed?.let { "${it}'" } ?: live.statusShort)
             live != null && live.isFinished -> "ENCERRADO"
+            !isFla && fixture != null && fixture.isLive -> "● AO VIVO " + (fixture.elapsed?.let { "${it}'" } ?: fixture.statusShort)
+            !isFla && fixture != null && fixture.isFinished -> "ENCERRADO"
             else -> FootballRepository.statusByTime(match) ?: if (!showDate) match.date else ""
         }
 
@@ -1250,8 +1277,8 @@ class MainActivity : AppCompatActivity() {
                     setTextColor(
                         Color.parseColor(
                             when {
-                                live != null && live.isLive -> "#FCA5A5"
-                                live != null && live.isFinished -> "#94A3B8"
+                                (live != null && live.isLive) || (!isFla && fixture != null && fixture.isLive) -> "#FCA5A5"
+                                (live != null && live.isFinished) || (!isFla && fixture != null && fixture.isFinished) -> "#94A3B8"
                                 else -> "#7DD3C8"
                             }
                         )
@@ -1291,6 +1318,7 @@ class MainActivity : AppCompatActivity() {
         }
         card.addView(channelsRow)
 
+        val canShowGoals = !isFla && fixture != null && (fixture.isLive || fixture.isFinished)
         if (match.hasYouTube) {
             card.addView(TextView(this).apply {
                 text = listOfNotNull("▶ YouTube", match.youtubeBroadcaster).joinToString(" • ")
@@ -1299,14 +1327,73 @@ class MainActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(6), 0, 0)
             })
+        } else if (canShowGoals) {
+            card.addView(TextView(this).apply {
+                text = "OK: ver gols e minutos"
+                setTextColor(Color.parseColor("#9CC2C7"))
+                textSize = 9f
+                gravity = Gravity.CENTER
+                setPadding(0, dp(6), 0, 0)
+            })
+        }
+
+        if (match.hasYouTube && canShowGoals && fixture != null) {
             card.setOnClickListener {
-                if (!ExternalApps.openYouTube(this, match, useSmartTube)) {
-                    showToast("Não foi possível abrir a transmissão no YouTube")
+                showPanel(
+                    title = "${match.home} × ${match.away}",
+                    options = listOf("Ver gols e minutos", "Assistir no YouTube"),
+                    anchor = null
+                ) { which ->
+                    if (which == 0) showMatchGoalsPanel(match, fixture, fixtureHomeGoals, fixtureAwayGoals)
+                    else openMatchYouTube(match)
                 }
+            }
+        } else if (canShowGoals && fixture != null) {
+            card.setOnClickListener {
+                showMatchGoalsPanel(match, fixture, fixtureHomeGoals, fixtureAwayGoals)
+            }
+        } else if (match.hasYouTube) {
+            card.setOnClickListener {
+                openMatchYouTube(match)
             }
         }
 
         return card
+    }
+
+    private fun openMatchYouTube(match: FootballMatch) {
+        when (ExternalApps.openYouTube(this, match, useSmartTube)) {
+            ExternalApps.Result.OPENED -> Unit
+            ExternalApps.Result.APP_ONLY -> showToast("App escolhido não abriu; usando o padrão")
+            ExternalApps.Result.FAILED -> showToast("Não foi possível abrir a transmissão no YouTube")
+        }
+    }
+
+    private fun showMatchGoalsPanel(
+        match: FootballMatch,
+        fixture: FixtureSnapshot,
+        homeGoals: Int?,
+        awayGoals: Int?
+    ) {
+        showToast("Carregando gols...")
+        lifecycleScope.launch(Dispatchers.IO) {
+            val goals = FootballRepository.fetchGoalEvents(
+                prefs = prefs,
+                apiFootballKey = apiFootballKey,
+                fixtureId = fixture.fixtureId,
+                isFinished = fixture.isFinished
+            )
+            withContext(Dispatchers.Main) {
+                val score = if (homeGoals != null && awayGoals != null) " $homeGoals × $awayGoals " else " × "
+                val title = "${match.home}$score${match.away}"
+                val lines = when {
+                    goals == null -> listOf("Não foi possível carregar os gols agora")
+                    goals.isEmpty() -> listOf("Sem gols registrados")
+                    else -> goals.map { it.formatLabel() }
+                }
+                showPanel(title = title, options = lines, anchor = null, widthDp = 360) {}
+            }
+        }
     }
 
     private fun bindRemoteImage(url: String, target: ImageView, maxSidePx: Int = 128) {
@@ -1394,7 +1481,6 @@ class MainActivity : AppCompatActivity() {
         renderFlamengoWidget()
         sectionTitle.text = "EM ALTA (PT-BR)"
         sectionSubtitle.visibility = View.GONE
-        sectionSubtitle.text = "OK: Trailer ou Assistir Depois"
 
         val focusIndex: Int? = if (reset) null else (trendingItems.size - 1).coerceAtLeast(0)
         if (reset) {
@@ -1441,7 +1527,6 @@ class MainActivity : AppCompatActivity() {
         renderFlamengoWidget()
         sectionTitle.text = "DESCUBRA"
         sectionSubtitle.visibility = View.GONE
-        sectionSubtitle.text = "OK: Trailer ou Assistir Depois"
 
         val focusIndex: Int? = when {
             focusFirst -> 0
@@ -1536,7 +1621,7 @@ class MainActivity : AppCompatActivity() {
         }
         val arr = JSONArray()
         list.forEach {
-            arr.put(JSONArray(listOf(it.id, it.title, it.genre, it.rating, it.posterUrl, it.mediaType)))
+            arr.put(JSONArray(listOf(it.id, it.title, it.genre, it.rating, it.posterUrl, it.mediaType, it.provider, it.imdbId)))
         }
         prefs.edit()
             .putString("return_tab", activeTab)
@@ -1549,27 +1634,42 @@ class MainActivity : AppCompatActivity() {
     private fun hasTrailerReturn() =
         System.currentTimeMillis() - prefs.getLong("return_at", 0L) < 15 * 60 * 1000L
 
-    private fun restoreAfterTrailer() {
-        if (!hasTrailerReturn()) return
+    private fun restoreAfterTrailer(): Boolean {
+        if (!hasTrailerReturn()) return false
         prefs.edit().remove("return_at").apply()
-        val tab = prefs.getString("return_tab", null) ?: return
-        val id = prefs.getString("return_id", null) ?: return
+        val tab = prefs.getString("return_tab", null) ?: return false
+        val id = prefs.getString("return_id", null) ?: return false
         val items: List<MediaItem> = if (tab == "watch_later") {
             watchLaterStore.getAll()
         } else {
             val target = if (tab == "trending") trendingItems else discoverItems
             if (target.none { it.id == id }) {
-                val arr = JSONArray(prefs.getString("return_list", "[]"))
-                target.clear()
-                for (i in 0 until arr.length()) {
-                    val a = arr.getJSONArray(i)
-                    target.add(MediaItem(a.getString(0), a.getString(1), a.getString(2), a.getString(3), a.getString(4), a.getString(5)))
+                try {
+                    val arr = JSONArray(prefs.getString("return_list", "[]"))
+                    target.clear()
+                    for (i in 0 until arr.length()) {
+                        val a = arr.getJSONArray(i)
+                        target.add(
+                            MediaItem(
+                                id = a.getString(0),
+                                title = a.getString(1),
+                                genre = a.getString(2),
+                                rating = a.getString(3),
+                                posterUrl = a.getString(4),
+                                mediaType = a.getString(5),
+                                provider = a.optString(6, ""),
+                                imdbId = a.optString(7, "")
+                            )
+                        )
+                    }
+                } catch (_: Exception) {
+                    return false
                 }
             }
             target
         }
         val index = items.indexOfFirst { it.id == id }
-        if (index < 0) return
+        if (index < 0) return false
         closeOverlays()
         exitFootballChrome()
         activeTab = tab
@@ -1581,6 +1681,7 @@ class MainActivity : AppCompatActivity() {
             else -> "ASSISTIR DEPOIS (${items.size})"
         }
         renderMediaList(items, tab != "watch_later", tab, index)
+        return true
     }
 
     private fun showWatchLaterTab() {
@@ -1593,11 +1694,6 @@ class MainActivity : AppCompatActivity() {
         val saved = watchLaterStore.getAll()
         sectionTitle.text = "ASSISTIR DEPOIS (${saved.size})"
         sectionSubtitle.visibility = View.GONE
-        sectionSubtitle.text = if (saved.isNotEmpty()) {
-            "OK: abrir trailer • Segurar OK ou MENU: marcar como assistido"
-        } else {
-            "Clique em um filme ou série em Em Alta ou Descubra para salvar aqui"
-        }
         renderMediaList(items = saved, showLoadMore = false, mode = "watch_later", focusIndex = 0)
     }
 
@@ -1994,10 +2090,18 @@ class MainActivity : AppCompatActivity() {
     private val useStremio get() = prefs.getBoolean("use_stremio", false)
     private val useSmartTube get() = prefs.getBoolean("use_smarttube", false)
 
-    /** Painel no estilo da launcher, abaixo da engrenagem. */
-    private fun showPanel(title: String, options: List<String>, onPick: (Int) -> Unit) {
-        val dialog = android.app.Dialog(this)
-        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+    /** Painel no estilo da launcher, ancorado abaixo do botão informado (ou centralizado). */
+    private fun showPanel(
+        title: String,
+        options: List<String>,
+        anchor: View? = utilityViews["config"],
+        widthDp: Int = 250,
+        initialFocusIndex: Int = 0,
+        dismissOnPick: Boolean = true,
+        onPick: (Int) -> Unit
+    ) {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(10), dp(8), dp(8))
@@ -2021,34 +2125,54 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(Color.WHITE)
                 textSize = 13f
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), 0, dp(12), 0)
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38))
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                minHeight = dp(38)
+                setPadding(dp(12), dp(7), dp(12), dp(7))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (index > 0) topMargin = dp(3)
+                }
                 isFocusable = true
                 isFocusableInTouchMode = true
                 isClickable = true
                 background = makeListItemBg(focused = false)
                 setOnFocusChangeListener { v, hasFocus -> v.background = makeListItemBg(hasFocus) }
                 setOnClickListener {
-                    dialog.dismiss()
+                    if (dismissOnPick) dialog.dismiss()
                     onPick(index)
                 }
                 panel.addView(this)
             }
         }
-        linkVertically(rows)
+        if (rows.isNotEmpty()) linkVertically(rows)
         dialog.setContentView(ScrollView(this).apply { addView(panel) })
+        val panelW = dp(widthDp)
         dialog.window?.apply {
-            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-            setGravity(Gravity.TOP or Gravity.END)
-            attributes = attributes.apply {
-                x = dp(48)
-                y = dp(80)
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            if (anchor != null && anchor.isAttachedToWindow) {
+                val anchorPos = IntArray(2).also { anchor.getLocationInWindow(it) }
+                val screenW = resources.displayMetrics.widthPixels
+                val desiredX = (anchorPos[0] + anchor.width / 2 - panelW / 2)
+                    .coerceIn(dp(12), (screenW - panelW - dp(12)).coerceAtLeast(dp(12)))
+                val desiredY = anchorPos[1] + anchor.height + dp(6)
+                setGravity(Gravity.TOP or Gravity.START)
+                attributes = attributes.apply {
+                    x = desiredX
+                    y = desiredY
+                }
+            } else {
+                setGravity(Gravity.CENTER)
             }
             setDimAmount(0.35f)
         }
         dialog.show()
-        dialog.window?.setLayout(dp(250), ViewGroup.LayoutParams.WRAP_CONTENT)
-        rows.first().requestFocus()
+        dialog.window?.setLayout(panelW, ViewGroup.LayoutParams.WRAP_CONTENT)
+        rows.getOrNull(initialFocusIndex.coerceIn(0, (rows.lastIndex).coerceAtLeast(0)))?.let { target ->
+            target.post { target.requestFocus() }
+        }
     }
 
     private fun showToolsMenu() {
@@ -2066,21 +2190,91 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showPlayerSettings() {
-        val options = listOf(
-            "Filmes e séries: " + if (useStremio) "Stremio" else "Nuvio",
-            "Trailers e lives: " + if (useSmartTube) "SmartTube" else "TizenTube"
-        )
-        showPanel("Reprodutores (OK alterna)", options) { which ->
-            if (which == 0) prefs.edit().putBoolean("use_stremio", !useStremio).apply()
-            else prefs.edit().putBoolean("use_smarttube", !useSmartTube).apply()
-            showPlayerSettings()
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(10), dp(8), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#F507202A"))
+                setStroke(dp(1), Color.parseColor("#22FFFFFF"))
+            }
         }
+        panel.addView(TextView(this).apply {
+            text = "REPRODUTORES (OK ALTERNA)"
+            setTextColor(Color.parseColor("#88A8B2"))
+            textSize = 11f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setPadding(dp(12), 0, dp(12), dp(8))
+        })
+        fun labelFor(index: Int) = if (index == 0) {
+            "Filmes e séries: " + if (useStremio) "Stremio" else "Nuvio"
+        } else {
+            "Trailers e lives: " + if (useSmartTube) "SmartTube" else "TizenTube"
+        }
+        val rows = (0..1).map { index ->
+            TextView(this).apply {
+                id = View.generateViewId()
+                text = labelFor(index)
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                gravity = Gravity.CENTER_VERTICAL
+                minHeight = dp(38)
+                setPadding(dp(12), dp(7), dp(12), dp(7))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (index > 0) topMargin = dp(3)
+                }
+                isFocusable = true
+                isFocusableInTouchMode = true
+                isClickable = true
+                background = makeListItemBg(focused = false)
+                setOnFocusChangeListener { v, hasFocus -> v.background = makeListItemBg(hasFocus) }
+                setOnClickListener {
+                    if (index == 0) prefs.edit().putBoolean("use_stremio", !useStremio).apply()
+                    else prefs.edit().putBoolean("use_smarttube", !useSmartTube).apply()
+                    text = labelFor(index)
+                }
+                panel.addView(this)
+            }
+        }
+        linkVertically(rows)
+        dialog.setContentView(ScrollView(this).apply { addView(panel) })
+        val panelW = dp(260)
+        val anchor = utilityViews["config"]
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            if (anchor != null && anchor.isAttachedToWindow) {
+                val anchorPos = IntArray(2).also { anchor.getLocationInWindow(it) }
+                val screenW = resources.displayMetrics.widthPixels
+                val desiredX = (anchorPos[0] + anchor.width / 2 - panelW / 2)
+                    .coerceIn(dp(12), (screenW - panelW - dp(12)).coerceAtLeast(dp(12)))
+                val desiredY = anchorPos[1] + anchor.height + dp(6)
+                setGravity(Gravity.TOP or Gravity.START)
+                attributes = attributes.apply {
+                    x = desiredX
+                    y = desiredY
+                }
+            } else {
+                setGravity(Gravity.CENTER)
+            }
+            setDimAmount(0.35f)
+        }
+        dialog.show()
+        dialog.window?.setLayout(panelW, ViewGroup.LayoutParams.WRAP_CONTENT)
+        rows.first().post { rows.first().requestFocus() }
     }
 
     private fun openInNuvio(item: MediaItem) {
         lifecycleScope.launch {
             val imdbId = item.imdbId.takeIf { TmdbClient.isValidImdbId(it) }
-                ?: TmdbClient.fetchImdbId(item.mediaType, item.id)
+                ?: imdbCache[item.id]
+                ?: TmdbClient.fetchImdbId(item.mediaType, item.id).also { fetched ->
+                    if (fetched.isNotBlank()) imdbCache[item.id] = fetched
+                }
             if (imdbId.isNotBlank()) watchLaterStore.updateImdbId(item.id, imdbId)
             val player = if (useStremio) "Stremio" else "Nuvio"
             val result = if (useStremio) {
@@ -2290,12 +2484,9 @@ class MainActivity : AppCompatActivity() {
             rebuildDock()
         })
 
-        AlertDialog.Builder(this)
-            .setTitle(label)
-            .setItems(options.map { it.first }.toTypedArray()) { _, which ->
-                options[which].second()
-            }
-            .show()
+        showPanel(label, options.map { it.first }, anchor = null, widthDp = 300) { which ->
+            options[which].second()
+        }
     }
 
     private fun movePinnedApp(pkg: String, delta: Int) {
@@ -2360,7 +2551,7 @@ class MainActivity : AppCompatActivity() {
         )
         closeAllTile.setOnKeyListener { _, keyCode, event ->
             if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                exitRecentsMode()
+                dockContainer.post { exitRecentsMode() }
                 false
             } else {
                 false
@@ -2587,7 +2778,7 @@ class MainActivity : AppCompatActivity() {
     // GAVETA / GRADE LATERAL DIREITA "TODOS OS APPS"
     // ------------------------------------------------------------------
 
-    private fun openAllAppsDrawer() {
+    private fun openAllAppsDrawer(animate: Boolean = true, focusPackage: String? = null) {
         closeHdmiBar()
         lockBackgroundFocus()
         appsDrawerOverlay.removeAllViews()
@@ -2614,7 +2805,7 @@ class MainActivity : AppCompatActivity() {
                 intArrayOf(Color.parseColor("#F50A2830"), Color.parseColor("#F505161D"))
             ).apply {
             }
-            translationX = drawerW.toFloat()
+            translationX = if (animate) drawerW.toFloat() else 0f
         }
 
         val header = LinearLayout(this).apply {
@@ -2666,6 +2857,7 @@ class MainActivity : AppCompatActivity() {
         val gap = dp(10)
         val tileW = ((drawerW - dp(44) - gap * 3) / 3).coerceAtLeast(dp(92))
 
+        var focusView: View? = null
         apps.forEach { info ->
             val pkg = info.activityInfo.packageName
             val label = info.loadLabel(pm).toString()
@@ -2771,7 +2963,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 savePinnedPackages(updated)
                 rebuildDock()
-                openAllAppsDrawer()
+                openAllAppsDrawer(animate = false, focusPackage = pkg)
             }
             itemCol.setOnLongClickListener {
                 togglePinAction()
@@ -2785,6 +2977,7 @@ class MainActivity : AppCompatActivity() {
                     false
                 }
             }
+            if (pkg == focusPackage) focusView = itemCol
             grid.addView(itemCol)
         }
 
@@ -2808,12 +3001,14 @@ class MainActivity : AppCompatActivity() {
         appsDrawerOverlay.addView(panel)
         appsDrawerOverlay.visibility = View.VISIBLE
 
-        panel.animate()
-            .translationX(0f)
-            .setDuration(220)
-            .setInterpolator(DecelerateInterpolator())
-            .start()
-        grid.post { grid.getChildAt(0)?.requestFocus() }
+        if (animate) {
+            panel.animate()
+                .translationX(0f)
+                .setDuration(220)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        }
+        grid.post { (focusView ?: grid.getChildAt(0))?.requestFocus() }
     }
 
     private fun closeAppsDrawer() {
@@ -3077,7 +3272,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleSpokenCommand(spoken: String) {
-        when (val res = VoiceCommandRouter.route(this, spoken)) {
+        when (val res = VoiceCommandRouter.route(this, spoken, smartTube = useSmartTube)) {
             is VoiceRouteResult.Opened -> showToast("Abrindo ${res.appName}")
             is VoiceRouteResult.NotInstalled -> showToast("${res.appName} não encontrado (${res.packageName})")
             VoiceRouteResult.EmptyQuery -> showToast("Nenhuma fala reconhecida")
@@ -3177,8 +3372,7 @@ class MainActivity : AppCompatActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
+    private fun handleBackNavigation() {
         when {
             isListeningVoice -> stopVoiceListening(hideBanner = true)
             hdmiBarOverlay.visibility == View.VISIBLE -> closeHdmiBar()

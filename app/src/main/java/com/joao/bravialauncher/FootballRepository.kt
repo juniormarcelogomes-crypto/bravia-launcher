@@ -3,6 +3,7 @@ package com.joao.bravialauncher
 import android.content.SharedPreferences
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -35,6 +36,94 @@ data class FootballMatch(
         get() = "${FootballRepository.normName(home)}_${FootballRepository.normName(away)}_${date.trim()}_${time.trim()}"
 }
 
+data class FixtureSnapshot(
+    val fixtureId: Int,
+    val homeName: String,
+    val awayName: String,
+    val homeGoals: Int?,
+    val awayGoals: Int?,
+    val statusShort: String,
+    val elapsed: Int?,
+    val timestampMs: Long?
+) {
+    val isLive: Boolean
+        get() = statusShort in setOf("1H", "2H", "HT", "ET", "BT", "P", "LIVE")
+
+    val isFinished: Boolean
+        get() = statusShort in setOf("FT", "AET", "PEN")
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("fixtureId", fixtureId)
+        put("homeName", homeName)
+        put("awayName", awayName)
+        put("homeGoals", homeGoals ?: JSONObject.NULL)
+        put("awayGoals", awayGoals ?: JSONObject.NULL)
+        put("statusShort", statusShort)
+        put("elapsed", elapsed ?: JSONObject.NULL)
+        put("timestampMs", timestampMs ?: JSONObject.NULL)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): FixtureSnapshot? {
+            val id = o.optInt("fixtureId", -1)
+            if (id <= 0) return null
+            return FixtureSnapshot(
+                fixtureId = id,
+                homeName = o.optString("homeName", ""),
+                awayName = o.optString("awayName", ""),
+                homeGoals = if (o.isNull("homeGoals")) null else o.optInt("homeGoals"),
+                awayGoals = if (o.isNull("awayGoals")) null else o.optInt("awayGoals"),
+                statusShort = o.optString("statusShort", "NS"),
+                elapsed = if (o.isNull("elapsed")) null else o.optInt("elapsed"),
+                timestampMs = if (o.isNull("timestampMs")) null else o.optLong("timestampMs")
+            )
+        }
+    }
+}
+
+data class GoalEvent(
+    val minute: Int,
+    val extra: Int?,
+    val teamName: String,
+    val playerName: String,
+    val assistName: String?,
+    val detail: String
+) {
+    fun formatMinute(): String = if (extra != null && extra > 0) "${minute}+${extra}'" else "${minute}'"
+
+    fun formatLabel(): String {
+        val tag = when {
+            detail.equals("Own Goal", ignoreCase = true) -> " (GC)"
+            detail.equals("Penalty", ignoreCase = true) -> " (P)"
+            detail.equals("Missed Penalty", ignoreCase = true) -> " (Pênalti perdido)"
+            else -> ""
+        }
+        val assist = assistName?.takeIf { it.isNotBlank() }?.let { " • assist. $it" }.orEmpty()
+        val team = teamName.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+        return "${formatMinute()}  ${playerName}$tag$team$assist"
+    }
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("minute", minute)
+        put("extra", extra ?: JSONObject.NULL)
+        put("teamName", teamName)
+        put("playerName", playerName)
+        put("assistName", assistName ?: JSONObject.NULL)
+        put("detail", detail)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): GoalEvent = GoalEvent(
+            minute = o.optInt("minute", 0),
+            extra = if (o.isNull("extra")) null else o.optInt("extra"),
+            teamName = o.optString("teamName", ""),
+            playerName = o.optString("playerName", "Gol"),
+            assistName = if (o.isNull("assistName")) null else o.optString("assistName").ifBlank { null },
+            detail = o.optString("detail", "")
+        )
+    }
+}
+
 data class FlamengoLiveState(
     val leagueName: String,
     val leagueLogo: String,
@@ -46,7 +135,8 @@ data class FlamengoLiveState(
     val awayGoals: Int?,
     val statusShort: String,
     val elapsed: Int?,
-    val timestampMs: Long?
+    val timestampMs: Long?,
+    val fixtureId: Int? = null
 ) {
     val isLive: Boolean
         get() = statusShort in setOf("1H", "2H", "HT", "ET", "BT", "P", "LIVE")
@@ -67,6 +157,7 @@ data class FlamengoLiveState(
         o.put("statusShort", statusShort)
         o.put("elapsed", elapsed ?: JSONObject.NULL)
         o.put("timestampMs", timestampMs ?: JSONObject.NULL)
+        o.put("fixtureId", fixtureId ?: JSONObject.NULL)
         return o.toString()
     }
 }
@@ -328,6 +419,190 @@ object FootballRepository {
         }
     }
 
+    private const val FIXTURES_CACHE_KEY = "fixtures_day_cache"
+    private const val GOALS_CACHE_KEY = "fixture_goals_cache"
+    private const val MAX_CACHED_GOAL_FIXTURES = 40
+    private const val LIVE_GOALS_CACHE_TTL_MS = 3 * 60 * 1000L
+
+    private fun teamTokens(name: String): Set<String> =
+        normName(name)
+            .split(" ")
+            .filter { it.length >= 3 && it !in ignoredTokens }
+            .toSet()
+
+    private fun teamsMatch(jsonTeam: String, apiTeam: String): Boolean {
+        val a = normName(jsonTeam)
+        val b = normName(apiTeam)
+        if (a.isBlank() || b.isBlank()) return false
+        if (a == b || a.contains(b) || b.contains(a)) return true
+        val ta = teamTokens(jsonTeam)
+        val tb = teamTokens(apiTeam)
+        return ta.isNotEmpty() && tb.isNotEmpty() && ta.any { it in tb }
+    }
+
+    /** Casa um jogo de jogos.json com o snapshot vindo de /fixtures?date=... (exige ambos os times). */
+    fun findMatchingFixture(match: FootballMatch, fixtures: List<FixtureSnapshot>): FixtureSnapshot? {
+        if (fixtures.isEmpty()) return null
+        return fixtures.firstOrNull { f ->
+            (teamsMatch(match.home, f.homeName) && teamsMatch(match.away, f.awayName)) ||
+                (teamsMatch(match.home, f.awayName) && teamsMatch(match.away, f.homeName))
+        }
+    }
+
+    /** true se mandante/visitante vieram invertidos na API-Football em relação ao jogos.json. */
+    fun isFixtureReversed(match: FootballMatch, fixture: FixtureSnapshot): Boolean =
+        !(teamsMatch(match.home, fixture.homeName) && teamsMatch(match.away, fixture.awayName)) &&
+            (teamsMatch(match.home, fixture.awayName) && teamsMatch(match.away, fixture.homeName))
+
+    fun loadCachedFixtures(prefs: SharedPreferences): List<FixtureSnapshot> {
+        val raw = prefs.getString(FIXTURES_CACHE_KEY, null) ?: return emptyList()
+        return try {
+            val arr = JSONObject(raw).optJSONArray("fixtures") ?: return emptyList()
+            val out = mutableListOf<FixtureSnapshot>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                FixtureSnapshot.fromJson(obj)?.let { out.add(it) }
+            }
+            out
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveCachedFixtures(prefs: SharedPreferences, dayKey: String, fixtures: List<FixtureSnapshot>) {
+        if (fixtures.isEmpty()) return
+        try {
+            val existing = loadCachedFixtures(prefs)
+                .filter { f ->
+                    val ts = f.timestampMs ?: return@filter false
+                    val ageMs = System.currentTimeMillis() - ts
+                    ageMs < 48 * 60 * 60 * 1000L
+                }
+                .associateBy { it.fixtureId }
+                .toMutableMap()
+            fixtures.forEach { existing[it.fixtureId] = it }
+            val arr = JSONArray()
+            existing.values.forEach { arr.put(it.toJson()) }
+            val root = JSONObject().apply {
+                put("dayKey", dayKey)
+                put("fixtures", arr)
+            }
+            prefs.edit().putString(FIXTURES_CACHE_KEY, root.toString()).apply()
+        } catch (_: Exception) {
+            // ignora falha ao salvar cache
+        }
+    }
+
+    /**
+     * Busca gols/minutos sob demanda em /fixtures/events?fixture=ID&type=Goal.
+     * Jogos encerrados ficam em cache local definitivo (0 requisições extras em cliques futuros).
+     */
+    fun fetchGoalEvents(
+        prefs: SharedPreferences,
+        apiFootballKey: String,
+        fixtureId: Int,
+        isFinished: Boolean
+    ): List<GoalEvent>? {
+        val now = System.currentTimeMillis()
+        val cacheRoot = try {
+            JSONObject(prefs.getString(GOALS_CACHE_KEY, "{}") ?: "{}")
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        val cacheKey = fixtureId.toString()
+        val cachedEntry = cacheRoot.optJSONObject(cacheKey)
+        if (cachedEntry != null) {
+            val cachedFinished = cachedEntry.optBoolean("finished", false)
+            val fetchedAt = cachedEntry.optLong("fetchedAt", 0L)
+            val freshEnough = cachedFinished || (now - fetchedAt < LIVE_GOALS_CACHE_TTL_MS)
+            if (freshEnough) {
+                return parseCachedGoalList(cachedEntry.optJSONArray("goals"))
+            }
+        }
+
+        if (apiFootballKey.isBlank() || apiFootballKey.startsWith("COLE_")) {
+            return cachedEntry?.let { parseCachedGoalList(it.optJSONArray("goals")) }
+        }
+        val dayKey = todayKeyBr(now)
+        val savedDay = prefs.getString("flamengo_api_day", "")
+        val countToday = if (savedDay == dayKey) prefs.getInt("flamengo_api_count", 0) else 0
+        if (countToday >= 95) {
+            return cachedEntry?.let { parseCachedGoalList(it.optJSONArray("goals")) }
+        }
+
+        var conn: HttpURLConnection? = null
+        return try {
+            val c = (URL("https://v3.football.api-sports.io/fixtures/events?fixture=$fixtureId&type=Goal").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8000
+                readTimeout = 8000
+                requestMethod = "GET"
+                setRequestProperty("x-apisports-key", apiFootballKey)
+            }
+            conn = c
+            val code = c.responseCode
+            prefs.edit()
+                .putString("flamengo_api_day", dayKey)
+                .putInt("flamengo_api_count", countToday + 1)
+                .apply()
+            if (code !in 200..299) {
+                return cachedEntry?.let { parseCachedGoalList(it.optJSONArray("goals")) }
+            }
+            val body = c.inputStream.bufferedReader().use { it.readText() }
+            val resp = JSONObject(body).optJSONArray("response") ?: JSONArray()
+            val goals = parseGoalEventsResponse(resp)
+
+            val goalsArr = JSONArray()
+            goals.forEach { goalsArr.put(it.toJson()) }
+            val entry = JSONObject().apply {
+                put("fetchedAt", now)
+                put("finished", isFinished)
+                put("goals", goalsArr)
+            }
+            cacheRoot.put(cacheKey, entry)
+            pruneGoalsCache(cacheRoot)
+            prefs.edit().putString(GOALS_CACHE_KEY, cacheRoot.toString()).apply()
+            goals
+        } catch (_: Exception) {
+            cachedEntry?.let { parseCachedGoalList(it.optJSONArray("goals")) }
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun parseGoalEventsResponse(resp: JSONArray): List<GoalEvent> {
+        val out = mutableListOf<GoalEvent>()
+        for (i in 0 until resp.length()) {
+            val ev = resp.optJSONObject(i) ?: continue
+            val detail = optText(ev, "detail").orEmpty()
+            // Mantém apenas gols (ignora "Missed Penalty" se quiser ou mantém sinalizado)
+            if (detail.equals("Missed Penalty", ignoreCase = true)) continue
+            val time = ev.optJSONObject("time")
+            val minute = time?.optInt("elapsed", 0) ?: 0
+            val extra = if (time == null || time.isNull("extra")) null else time.optInt("extra")
+            val teamName = ev.optJSONObject("team")?.let { optText(it, "name") }.orEmpty()
+            val playerName = ev.optJSONObject("player")?.let { optText(it, "name") } ?: "Gol"
+            val assistName = ev.optJSONObject("assist")?.let { optText(it, "name") }
+            out.add(GoalEvent(minute, extra, teamName, playerName, assistName, detail))
+        }
+        return out.sortedWith(compareBy({ it.minute }, { it.extra ?: 0 }))
+    }
+
+    private fun parseCachedGoalList(arr: JSONArray?): List<GoalEvent> {
+        if (arr == null) return emptyList()
+        val out = mutableListOf<GoalEvent>()
+        for (i in 0 until arr.length()) {
+            arr.optJSONObject(i)?.let { out.add(GoalEvent.fromJson(it)) }
+        }
+        return out
+    }
+
+    private fun pruneGoalsCache(root: JSONObject) {
+        val keys = root.keys().asSequence().toList()
+        if (keys.size <= MAX_CACHED_GOAL_FIXTURES) return
+        val oldestFirst = keys.sortedBy { root.optJSONObject(it)?.optLong("fetchedAt", 0L) ?: 0L }
+        oldestFirst.take(keys.size - MAX_CACHED_GOAL_FIXTURES).forEach { root.remove(it) }
+    }
+
     fun parseFlamengoLiveJson(raw: String): FlamengoLiveState? = try {
         val o = JSONObject(raw)
         FlamengoLiveState(
@@ -341,7 +616,8 @@ object FootballRepository {
             awayGoals = if (o.isNull("awayGoals")) null else o.optInt("awayGoals"),
             statusShort = o.optString("statusShort", "NS"),
             elapsed = if (o.isNull("elapsed")) null else o.optInt("elapsed"),
-            timestampMs = if (o.isNull("timestampMs")) null else o.optLong("timestampMs")
+            timestampMs = if (o.isNull("timestampMs")) null else o.optLong("timestampMs"),
+            fixtureId = if (o.isNull("fixtureId")) null else o.optInt("fixtureId")
         )
     } catch (_: Exception) {
         null
@@ -352,8 +628,7 @@ object FootballRepository {
         apiFootballKey: String,
         dayKey: String,
         currentCount: Int,
-        nowMs: Long,
-        useTodayQuery: Boolean
+        nowMs: Long
     ): FlamengoLiveState? {
         if (apiFootballKey.isBlank() || apiFootballKey.startsWith("COLE_")) return null
         var conn: HttpURLConnection? = null
@@ -377,11 +652,42 @@ object FootballRepository {
             if (code !in 200..299) return null
             val body = c.inputStream.bufferedReader().use { it.readText() }
             val resp = JSONObject(body).optJSONArray("response") ?: return null
-            val fixtureObj = (0 until resp.length()).map { resp.getJSONObject(it) }.firstOrNull { f ->
-                val t = f.getJSONObject("teams")
-                t.getJSONObject("home").optInt("id") == FLAMENGO_TEAM_ID ||
-                    t.getJSONObject("away").optInt("id") == FLAMENGO_TEAM_ID
-            } ?: return null
+
+            // Reaproveita a mesma resposta para salvar placares e fixtureIds dos outros jogos do dia (0 custo extra).
+            val snapshots = mutableListOf<FixtureSnapshot>()
+            var flaFixtureObj: JSONObject? = null
+            for (i in 0 until resp.length()) {
+                val f = resp.optJSONObject(i) ?: continue
+                val fix = f.optJSONObject("fixture") ?: continue
+                val statusObj = fix.optJSONObject("status") ?: continue
+                val teamsObj = f.optJSONObject("teams") ?: continue
+                val homeObj = teamsObj.optJSONObject("home") ?: continue
+                val awayObj = teamsObj.optJSONObject("away") ?: continue
+                val goalsObj = f.optJSONObject("goals")
+                val fixtureId = fix.optInt("id", -1)
+                if (fixtureId > 0) {
+                    snapshots.add(
+                        FixtureSnapshot(
+                            fixtureId = fixtureId,
+                            homeName = homeObj.optString("name", ""),
+                            awayName = awayObj.optString("name", ""),
+                            homeGoals = if (goalsObj == null || goalsObj.isNull("home")) null else goalsObj.optInt("home"),
+                            awayGoals = if (goalsObj == null || goalsObj.isNull("away")) null else goalsObj.optInt("away"),
+                            statusShort = statusObj.optString("short", "NS"),
+                            elapsed = if (statusObj.isNull("elapsed")) null else statusObj.optInt("elapsed"),
+                            timestampMs = parseIsoToMillis(fix.optString("date", ""))
+                        )
+                    )
+                }
+                if (flaFixtureObj == null &&
+                    (homeObj.optInt("id") == FLAMENGO_TEAM_ID || awayObj.optInt("id") == FLAMENGO_TEAM_ID)
+                ) {
+                    flaFixtureObj = f
+                }
+            }
+            saveCachedFixtures(prefs, dayKey, snapshots)
+
+            val fixtureObj = flaFixtureObj ?: return null
             val leagueObj = fixtureObj.optJSONObject("league")
             val fixture = fixtureObj.getJSONObject("fixture")
             val status = fixture.getJSONObject("status")
@@ -401,7 +707,8 @@ object FootballRepository {
                 awayGoals = if (goals.isNull("away")) null else goals.optInt("away"),
                 statusShort = status.optString("short", "NS"),
                 elapsed = if (status.isNull("elapsed")) null else status.optInt("elapsed"),
-                timestampMs = parseIsoToMillis(fixture.optString("date", ""))
+                timestampMs = parseIsoToMillis(fixture.optString("date", "")),
+                fixtureId = fixture.optInt("id", -1).takeIf { it > 0 }
             )
         } catch (_: Exception) {
             null
