@@ -1994,37 +1994,87 @@ class MainActivity : AppCompatActivity() {
     private val useStremio get() = prefs.getBoolean("use_stremio", false)
     private val useSmartTube get() = prefs.getBoolean("use_smarttube", false)
 
-    private fun showToolsMenu() {
-        val options = arrayOf("Apps recentes", "Limpar cache", "Wi-Fi", "Entradas HDMI", "Reprodutores", "Configurações da TV")
-        AlertDialog.Builder(this)
-            .setTitle("Ajustes")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> toggleRecentsMode()
-                    1 -> clearAppCache()
-                    2 -> startActivitySafe(Intent(Settings.ACTION_WIFI_SETTINGS))
-                    3 -> toggleHdmiBar()
-                    4 -> showPlayerSettings()
-                    else -> startActivitySafe(Intent(Settings.ACTION_SETTINGS))
-                }
+    /** Painel no estilo da launcher, abaixo da engrenagem. */
+    private fun showPanel(title: String, options: List<String>, onPick: (Int) -> Unit) {
+        val dialog = android.app.Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(10), dp(8), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#F507202A"))
+                setStroke(dp(1), Color.parseColor("#22FFFFFF"))
             }
-            .show()
+        }
+        panel.addView(TextView(this).apply {
+            text = title.uppercase(Locale("pt", "BR"))
+            setTextColor(Color.parseColor("#88A8B2"))
+            textSize = 11f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setPadding(dp(12), 0, dp(12), dp(8))
+        })
+        val rows = options.mapIndexed { index, label ->
+            TextView(this).apply {
+                id = View.generateViewId()
+                text = label
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), 0, dp(12), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38))
+                isFocusable = true
+                isFocusableInTouchMode = true
+                isClickable = true
+                background = makeListItemBg(focused = false)
+                setOnFocusChangeListener { v, hasFocus -> v.background = makeListItemBg(hasFocus) }
+                setOnClickListener {
+                    dialog.dismiss()
+                    onPick(index)
+                }
+                panel.addView(this)
+            }
+        }
+        linkVertically(rows)
+        dialog.setContentView(ScrollView(this).apply { addView(panel) })
+        dialog.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.TOP or Gravity.END)
+            attributes = attributes.apply {
+                x = dp(48)
+                y = dp(80)
+            }
+            setDimAmount(0.35f)
+        }
+        dialog.show()
+        dialog.window?.setLayout(dp(250), ViewGroup.LayoutParams.WRAP_CONTENT)
+        rows.first().requestFocus()
+    }
+
+    private fun showToolsMenu() {
+        val options = listOf("Apps recentes", "Limpar cache", "Wi-Fi", "Entradas HDMI", "Reprodutores", "Configurações da TV")
+        showPanel("Ajustes", options) { which ->
+            when (which) {
+                0 -> toggleRecentsMode()
+                1 -> clearAppCache()
+                2 -> startActivitySafe(Intent(Settings.ACTION_WIFI_SETTINGS))
+                3 -> toggleHdmiBar()
+                4 -> showPlayerSettings()
+                else -> startActivitySafe(Intent(Settings.ACTION_SETTINGS))
+            }
+        }
     }
 
     private fun showPlayerSettings() {
-        val options = arrayOf(
+        val options = listOf(
             "Filmes e séries: " + if (useStremio) "Stremio" else "Nuvio",
-            "Trailers e lives: " + if (useSmartTube) "SmartTube" else "TizenTube Cobalt"
+            "Trailers e lives: " + if (useSmartTube) "SmartTube" else "TizenTube"
         )
-        AlertDialog.Builder(this)
-            .setTitle("Reprodutores (OK para alternar)")
-            .setItems(options) { _, which ->
-                if (which == 0) prefs.edit().putBoolean("use_stremio", !useStremio).apply()
-                else prefs.edit().putBoolean("use_smarttube", !useSmartTube).apply()
-                showPlayerSettings()
-            }
-            .setNegativeButton("Fechar", null)
-            .show()
+        showPanel("Reprodutores (OK alterna)", options) { which ->
+            if (which == 0) prefs.edit().putBoolean("use_stremio", !useStremio).apply()
+            else prefs.edit().putBoolean("use_smarttube", !useSmartTube).apply()
+            showPlayerSettings()
+        }
     }
 
     private fun openInNuvio(item: MediaItem) {
