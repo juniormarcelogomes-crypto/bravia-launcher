@@ -294,6 +294,9 @@ class MainActivity : AppCompatActivity() {
         sectionTitle = findViewById(R.id.sectionTitle)
         sectionSubtitle = findViewById(R.id.sectionSubtitle)
         contentScroll = findViewById(R.id.contentScroll)
+        // Recorta nos próprios limites: a fileira seguinte não aparece atrás dos apps
+        contentScroll.outlineProvider = ViewOutlineProvider.BOUNDS
+        contentScroll.clipToOutline = true
         contentContainer = findViewById(R.id.contentContainer)
         footballScroll = findViewById(R.id.footballScroll)
         footballGrid = findViewById(R.id.footballGrid)
