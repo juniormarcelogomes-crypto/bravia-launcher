@@ -76,7 +76,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var sectionTitle: TextView
     private lateinit var sectionSubtitle: TextView
-    private lateinit var contentScroll: HorizontalScrollView
+    private lateinit var contentScroll: ScrollView
     private lateinit var contentContainer: LinearLayout
     private lateinit var footballScroll: ScrollView
     private lateinit var footballGrid: GridLayout
@@ -222,7 +222,7 @@ class MainActivity : AppCompatActivity() {
             loadDiscover(reset = true, focusFirst = true)
         } else {
             showContentTab("discover")
-            contentContainer.post { contentContainer.getChildAt(0)?.requestFocus() }
+            contentContainer.post { mediaCards().firstOrNull()?.requestFocus() }
         }
     }
 
@@ -1412,6 +1412,7 @@ class MainActivity : AppCompatActivity() {
         if (reset) {
             trendingPage = 1
             trendingItems.clear()
+            rowPages.keys.removeAll { it.startsWith("trending_") }
         }
         isLoadingMedia = true
         lifecycleScope.launch {
@@ -1462,6 +1463,7 @@ class MainActivity : AppCompatActivity() {
         if (reset) {
             discoverPage = 1
             discoverItems.clear()
+            rowPages.keys.removeAll { it.startsWith("discover_") }
         }
         isLoadingMedia = true
         lifecycleScope.launch {
@@ -1526,10 +1528,11 @@ class MainActivity : AppCompatActivity() {
                 editor.putStringSet("seen_$tab", seen).apply()
                 items.clear()
                 items.addAll(fresh)
+                rowPages.keys.removeAll { it.startsWith("${tab}_") }
                 if (trending) trendingPage = page else discoverPage = page
                 contentScroll.scrollTo(0, 0)
                 showContentTab(tab)
-                contentContainer.post { contentContainer.getChildAt(0)?.requestFocus() }
+                contentContainer.post { mediaCards().firstOrNull()?.requestFocus() }
             } finally {
                 isLoadingMedia = false
             }
@@ -1616,6 +1619,8 @@ class MainActivity : AppCompatActivity() {
         mode: String,
         focusIndex: Int?
     ) {
+        // Guarda a posição de cada fileira para não voltar ao início ao redesenhar
+        val scrollPositions = mediaRows().associate { it.tag to it.scrollX }
         contentContainer.removeAllViews()
         if (items.isEmpty()) {
             val msg = if (mode == "watch_later") {
@@ -1631,12 +1636,38 @@ class MainActivity : AppCompatActivity() {
 
         val savedIds = watchLaterStore.getAll().map { it.id }.toSet()
 
-        items.forEach { item ->
+        fun addRow(label: String?, rowItems: List<MediaItem>, tv: Boolean) {
+        if (label != null) {
+            contentContainer.addView(TextView(this).apply {
+                text = label
+                setTextColor(Color.parseColor("#CBDCE0"))
+                textSize = 11f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                setPadding(dp(2), dp(2), 0, 0)
+            })
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(4), dp(6), dp(16), dp(6))
+            clipChildren = false
+            clipToPadding = false
+        }
+        val rowScroll = HorizontalScrollView(this).apply {
+            tag = "row_${mode}_$tv"
+            isHorizontalScrollBarEnabled = false
+            clipChildren = false
+            clipToPadding = false
+            addView(row)
+        }
+        contentContainer.addView(rowScroll)
+
+        rowItems.forEach { item ->
             val radiusPx = dp(14).toFloat()
             val card = FrameLayout(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(152), dp(224)).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(104), dp(150)).apply {
                     rightMargin = dp(10)
                 }
+                tag = item.id
                 isFocusable = true
                 isFocusableInTouchMode = true
                 clipToOutline = true
@@ -1720,14 +1751,16 @@ class MainActivity : AppCompatActivity() {
                     Gravity.BOTTOM
                 )
             }
-            metaBox.addView(TextView(this).apply {
+            val titleView = TextView(this).apply {
                 text = item.title
                 setTextColor(Color.WHITE)
                 textSize = 12.2f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                maxLines = 1
+                isSingleLine = true
+                marqueeRepeatLimit = -1
                 ellipsize = TextUtils.TruncateAt.END
-            })
+            }
+            metaBox.addView(titleView)
             val typeLabel = if (item.mediaType == "tv") "Série" else "Filme"
             metaBox.addView(TextView(this).apply {
                 text = "$typeLabel • ${item.genre} • ★ ${item.rating}"
@@ -1764,6 +1797,9 @@ class MainActivity : AppCompatActivity() {
 
             card.setOnFocusChangeListener { v, hasFocus ->
                 (v as FrameLayout).foreground = makeCardBorder(focused = hasFocus, radiusPx = radiusPx)
+                // Título longo rola enquanto o pôster está selecionado
+                titleView.ellipsize = if (hasFocus) TextUtils.TruncateAt.MARQUEE else TextUtils.TruncateAt.END
+                titleView.isSelected = hasFocus
                 if (hasFocus && item.posterUrl.isNotEmpty()) {
                     updateBlurredBackground(item.posterUrl)
                 }
@@ -1787,7 +1823,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            contentContainer.addView(card)
+            row.addView(card)
         }
 
         if (showLoadMore) {
@@ -1795,7 +1831,7 @@ class MainActivity : AppCompatActivity() {
             val moreCard = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(dp(120), dp(224)).apply { rightMargin = dp(8) }
+                layoutParams = LinearLayout.LayoutParams(dp(90), dp(150)).apply { rightMargin = dp(8) }
                 isFocusable = true
                 isFocusableInTouchMode = true
                 background = GradientDrawable().apply {
@@ -1810,16 +1846,7 @@ class MainActivity : AppCompatActivity() {
                     val s = if (hasFocus) 1.05f else 1.0f
                     v.animate().scaleX(s).scaleY(s).setDuration(120).start()
                 }
-                setOnClickListener {
-                    if (isLoadingMedia) return@setOnClickListener
-                    if (mode == "discover") {
-                        discoverPage += 1
-                        loadDiscover(reset = false)
-                    } else {
-                        trendingPage += 1
-                        loadTrending(reset = false)
-                    }
-                }
+                setOnClickListener { loadMore(mode, tv) }
                 addView(TextView(this@MainActivity).apply {
                     text = "+"
                     setTextColor(Color.parseColor("#60A5FA"))
@@ -1833,11 +1860,65 @@ class MainActivity : AppCompatActivity() {
                     gravity = Gravity.CENTER
                 })
             }
-            contentContainer.addView(moreCard)
+            row.addView(moreCard)
+        }
         }
 
-        if (focusIndex != null && focusIndex in 0 until contentContainer.childCount) {
-            contentContainer.post { contentContainer.getChildAt(focusIndex)?.requestFocus() }
+        if (mode == "watch_later") {
+            addRow(null, items, tv = false)
+        } else {
+            val (series, movies) = items.partition { it.stremioType == "series" }
+            if (movies.isNotEmpty()) addRow("FILMES", movies, tv = false)
+            if (series.isNotEmpty()) addRow("SÉRIES", series, tv = true)
+        }
+
+        val focusId = focusIndex?.let { items.getOrNull(it)?.id }
+        contentContainer.post {
+            mediaRows().forEach { it.scrollTo(scrollPositions[it.tag] ?: 0, 0) }
+            if (focusId != null) contentContainer.findViewWithTag<View>(focusId)?.requestFocus()
+        }
+    }
+
+    private fun mediaRows(): List<HorizontalScrollView> =
+        (0 until contentContainer.childCount).mapNotNull { contentContainer.getChildAt(it) as? HorizontalScrollView }
+
+    private fun mediaCards(): List<View> = mediaRows().flatMap { scroll ->
+        val row = scroll.getChildAt(0) as ViewGroup
+        (0 until row.childCount).map { row.getChildAt(it) }
+    }
+
+    private val rowPages = mutableMapOf<String, Int>()
+
+    /** "Mais títulos" de uma fileira. A página só avança se a busca trouxer resultado. */
+    private fun loadMore(tab: String, tv: Boolean) {
+        if (isLoadingMedia) return
+        isLoadingMedia = true
+        val trending = tab == "trending"
+        val items = if (trending) trendingItems else discoverItems
+        val key = "${tab}_$tv"
+        var page = rowPages[key] ?: if (trending) trendingPage else discoverPage
+        lifecycleScope.launch {
+            try {
+                page++
+                val got = if (trending) TmdbClient.fetchTrending(page, tv) else TmdbClient.fetchDiscover(page, tv)
+                if (got.isEmpty()) {
+                    showToast("Não foi possível carregar mais títulos")
+                    return@launch
+                }
+                rowPages[key] = page
+                val ids = items.map { it.id }.toSet()
+                val added = got.filter { it.id !in ids }
+                if (added.isEmpty()) {
+                    showToast("Nenhum título novo. Tente novamente.")
+                    return@launch
+                }
+                items.addAll(added)
+                if (activeTab == tab) {
+                    renderMediaList(items, true, tab, items.indexOf(added.first()))
+                }
+            } finally {
+                isLoadingMedia = false
+            }
         }
     }
 
@@ -1951,7 +2032,7 @@ class MainActivity : AppCompatActivity() {
             btnWatchLater.requestFocus()
         } else {
             val next = index.coerceIn(0, count - 1)
-            contentContainer.post { contentContainer.getChildAt(next)?.requestFocus() }
+            contentContainer.post { mediaCards().getOrNull(next)?.requestFocus() }
         }
     }
 
