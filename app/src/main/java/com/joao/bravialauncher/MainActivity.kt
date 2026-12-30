@@ -133,6 +133,7 @@ class MainActivity : AppCompatActivity() {
     // Futebol
     private val footballMatches = mutableListOf<FootballMatch>()
     private var cachedFixtures: List<FixtureSnapshot> = emptyList()
+    @Volatile private var isFetchingFixtures = false
     private var flamengoPollingJob: Job? = null
     private var currentFlamengoLive: FlamengoLiveState? = null
     private val apiFootballKey = BuildConfig.API_FOOTBALL_KEY
@@ -925,9 +926,77 @@ class MainActivity : AppCompatActivity() {
                 footballMatches.addAll(parsed)
                 if (openGrid && activeTab == "football") {
                     renderFootballGrid()
+                    refreshOtherFixturesIfNeeded(force = false)
                 } else {
                     renderFlamengoWidget()
                 }
+            }
+        }
+    }
+
+    private fun hasUnfinishedStartedOtherMatch(): Boolean =
+        footballMatches.any { m ->
+            if (FootballRepository.isFlamengoMatch(m)) return@any false
+            if (FootballRepository.isMatchToday(m) == false) return@any false
+            if (FootballRepository.statusByTime(m) == null) return@any false
+            val f = FootballRepository.findMatchingFixture(m, cachedFixtures)
+            f == null || !f.isFinished
+        }
+
+    private fun performFixturesFetch(now: Long, dayKey: String, countToday: Int) {
+        if (isFetchingFixtures || countToday >= 95) return
+        isFetchingFixtures = true
+        try {
+            val fresh = FootballRepository.fetchFlamengoFromApi(
+                prefs = prefs,
+                apiFootballKey = apiFootballKey,
+                dayKey = dayKey,
+                currentCount = countToday,
+                nowMs = now
+            )
+            val updatedFixtures = FootballRepository.loadCachedFixtures(prefs)
+            if (updatedFixtures.isEmpty()) {
+                prefs.edit().putLong("fixtures_empty_retry_after", now + 10 * 60 * 1000L).apply()
+            } else {
+                prefs.edit().remove("fixtures_empty_retry_after").apply()
+            }
+            val fixturesChanged = updatedFixtures != cachedFixtures
+            if (fixturesChanged) {
+                cachedFixtures = updatedFixtures
+            }
+            if (fresh != null) {
+                currentFlamengoLive = fresh
+                prefs.edit().putString("flamengo_live_cache", fresh.toJson()).apply()
+            }
+            if (fresh != null || fixturesChanged) {
+                runOnUiThread {
+                    renderFlamengoWidget()
+                    if (activeTab == "football" && fixturesChanged) {
+                        renderFootballGrid()
+                    }
+                }
+            }
+        } finally {
+            isFetchingFixtures = false
+        }
+    }
+
+    /** Atualiza placares dos outros jogos ao abrir a aba Futebol (evita esperar até 12h sem jogo do Flamengo). */
+    private fun refreshOtherFixturesIfNeeded(force: Boolean) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val dayKey = FootballRepository.todayKeyBr(now)
+            val savedDay = prefs.getString("flamengo_api_day", "")
+            val countToday = if (savedDay == dayKey) prefs.getInt("flamengo_api_count", 0) else 0
+            val lastFetch = prefs.getLong("flamengo_api_last_fetch", 0L)
+            val retryAfter = prefs.getLong("fixtures_empty_retry_after", 0L)
+
+            val needInitial = cachedFixtures.isEmpty() && now >= retryAfter
+            val needOthers = hasUnfinishedStartedOtherMatch() && (now - lastFetch) >= 5 * 60 * 1000L
+            val forceAllowed = force && (now - lastFetch) >= 60 * 1000L
+
+            if ((needInitial || needOthers || forceAllowed) && countToday < 95) {
+                performFixturesFetch(now, dayKey, countToday)
             }
         }
     }
@@ -941,6 +1010,7 @@ class MainActivity : AppCompatActivity() {
                 val savedDay = prefs.getString("flamengo_api_day", "")
                 val countToday = if (savedDay == dayKey) prefs.getInt("flamengo_api_count", 0) else 0
                 val lastFetch = prefs.getLong("flamengo_api_last_fetch", 0L)
+                val retryAfter = prefs.getLong("fixtures_empty_retry_after", 0L)
 
                 val live = currentFlamengoLive
                 val ts = live?.timestampMs
@@ -961,31 +1031,10 @@ class MainActivity : AppCompatActivity() {
                     else -> 12 * 60 * 60 * 1000L
                 }
 
-                if (((now - lastFetch) >= minIntervalMs || savedDay != dayKey) && countToday < 95) {
-                    val fresh = FootballRepository.fetchFlamengoFromApi(
-                        prefs = prefs,
-                        apiFootballKey = apiFootballKey,
-                        dayKey = dayKey,
-                        currentCount = countToday,
-                        nowMs = now
-                    )
-                    val updatedFixtures = FootballRepository.loadCachedFixtures(prefs)
-                    val fixturesChanged = updatedFixtures != cachedFixtures
-                    if (fixturesChanged) {
-                        cachedFixtures = updatedFixtures
-                    }
-                    if (fresh != null) {
-                        currentFlamengoLive = fresh
-                        prefs.edit().putString("flamengo_live_cache", fresh.toJson()).apply()
-                    }
-                    if (fresh != null || fixturesChanged) {
-                        withContext(Dispatchers.Main) {
-                            renderFlamengoWidget()
-                            if (activeTab == "football" && fixturesChanged) {
-                                renderFootballGrid()
-                            }
-                        }
-                    }
+                // Ao atualizar sobre versão antiga, fixtures_day_cache está vazio: busca 1x imediatamente.
+                val needsInitialFixtures = cachedFixtures.isEmpty() && now >= retryAfter
+                if ((needsInitialFixtures || (now - lastFetch) >= minIntervalMs || savedDay != dayKey) && countToday < 95) {
+                    performFixturesFetch(now, dayKey, countToday)
                 }
                 delay(60_000L)
             }
@@ -1355,6 +1404,11 @@ class MainActivity : AppCompatActivity() {
         } else if (match.hasYouTube) {
             card.setOnClickListener {
                 openMatchYouTube(match)
+            }
+        } else if (!isFla && FootballRepository.statusByTime(match) != null) {
+            card.setOnClickListener {
+                showToast("Buscando placar...")
+                refreshOtherFixturesIfNeeded(force = true)
             }
         }
 

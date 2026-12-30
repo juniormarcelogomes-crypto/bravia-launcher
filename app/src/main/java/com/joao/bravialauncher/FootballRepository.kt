@@ -440,12 +440,35 @@ object FootballRepository {
         return ta.isNotEmpty() && tb.isNotEmpty() && ta.any { it in tb }
     }
 
+    private val youthOrWomenTokens = setOf("u17", "u18", "u19", "u20", "u21", "u23", "sub", "women", "feminino", "reserves", "ii", "b")
+
+    private fun isYouthOrWomen(name: String): Boolean {
+        val tokens = normName(name).split(" ").filter { it.isNotBlank() }
+        return tokens.any { it == "w" || it in youthOrWomenTokens }
+    }
+
     /** Casa um jogo de jogos.json com o snapshot vindo de /fixtures?date=... (exige ambos os times). */
     fun findMatchingFixture(match: FootballMatch, fixtures: List<FixtureSnapshot>): FixtureSnapshot? {
         if (fixtures.isEmpty()) return null
-        return fixtures.firstOrNull { f ->
-            (teamsMatch(match.home, f.homeName) && teamsMatch(match.away, f.awayName)) ||
-                (teamsMatch(match.home, f.awayName) && teamsMatch(match.away, f.homeName))
+        val matchKickoff = kickoffMs(match)
+        val matchSpecial = isYouthOrWomen(match.home) || isYouthOrWomen(match.away)
+        val candidates = fixtures.filter { f ->
+            ((teamsMatch(match.home, f.homeName) && teamsMatch(match.away, f.awayName)) ||
+                (teamsMatch(match.home, f.awayName) && teamsMatch(match.away, f.homeName)))
+        }
+        if (candidates.isEmpty()) return null
+        val filtered = if (!matchSpecial) {
+            candidates.filterNot { isYouthOrWomen(it.homeName) || isYouthOrWomen(it.awayName) }.ifEmpty { candidates }
+        } else {
+            candidates
+        }
+        if (matchKickoff == null) return filtered.first()
+        val withCloseTime = filtered.filter { f ->
+            f.timestampMs != null && kotlin.math.abs(f.timestampMs - matchKickoff) <= 4 * 60 * 60 * 1000L
+        }
+        val pool = withCloseTime.ifEmpty { filtered }
+        return pool.minByOrNull { f ->
+            f.timestampMs?.let { kotlin.math.abs(it - matchKickoff) } ?: Long.MAX_VALUE
         }
     }
 
