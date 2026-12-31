@@ -241,6 +241,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Esquerda e direita não mudam de fileira (em "Todos os apps" a ordem continua de propósito). */
+    private fun keepsRow(event: KeyEvent): Boolean {
+        val direction = when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
+            KeyEvent.KEYCODE_DPAD_RIGHT -> View.FOCUS_RIGHT
+            else -> null
+        }
+        val current = currentFocus
+        if (direction != null && current != null && event.action == KeyEvent.ACTION_DOWN &&
+            appsDrawerOverlay.visibility != View.VISIBLE
+        ) {
+            val next = current.focusSearch(direction) ?: return true
+            val a = IntArray(2).also { current.getLocationOnScreen(it) }
+            val b = IntArray(2).also { next.getLocationOnScreen(it) }
+            val sameRow = a[1] < b[1] + next.height && b[1] < a[1] + current.height
+            if (!sameRow) return true
+        }
+        return false
+    }
+
     private fun handleLauncherIntent(i: Intent) {
         if (i.action == Intent.ACTION_ALL_APPS) {
             if (!i.getBooleanExtra(AppsKeyService.EXTRA_RECENTS, false)) {
@@ -1990,9 +2010,13 @@ class MainActivity : AppCompatActivity() {
                         cornerRadius = radiusPx
                         setColor(Color.parseColor(if (hasFocus) "#333B82F6" else "#18102A31"))
                     }
+                    if (hasFocus) contentScroll.post { contentScroll.smoothScrollTo(0, labelView?.top ?: 0) }
                     val s = if (hasFocus) 1.05f else 1.0f
                     v.animate().scaleX(s).scaleY(s).setDuration(120).start()
                 }
+                // Fim da fileira: a seta para a direita não pula para a outra bandeja
+                id = View.generateViewId()
+                nextFocusRightId = id
                 setOnClickListener { loadMore(mode, tv) }
                 addView(TextView(this@MainActivity).apply {
                     text = "+"
@@ -3101,8 +3125,8 @@ class MainActivity : AppCompatActivity() {
         cells.forEach { it.id = View.generateViewId() }
         cells.forEachIndexed { i, cell ->
             val col = i % 3
-            cell.nextFocusLeftId = if (col > 0) cells[i - 1].id else cell.id
-            cell.nextFocusRightId = if (col < 2 && i < cells.lastIndex) cells[i + 1].id else cell.id
+            cell.nextFocusLeftId = cells[(i - 1).coerceAtLeast(0)].id
+            cell.nextFocusRightId = cells[(i + 1).coerceAtMost(cells.lastIndex)].id
             cell.nextFocusUpId = if (i >= 3) cells[i - 3].id else cell.id
             // Última linha incompleta: desce para o último item.
             cell.nextFocusDownId = when {
@@ -3433,6 +3457,7 @@ class MainActivity : AppCompatActivity() {
     // ------------------------------------------------------------------
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (keepsRow(event)) return true
         val code = event.keyCode
 
         // Botão Apps: clique curto -> gaveta Todos os Apps; long press -> Apps Recentes (com fallback por tempo!)
