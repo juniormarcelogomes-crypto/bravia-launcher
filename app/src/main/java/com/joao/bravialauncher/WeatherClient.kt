@@ -8,6 +8,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.roundToInt
 
 data class WeatherSnapshot(
     val tempC: Int?,
@@ -47,7 +48,7 @@ object WeatherClient {
         try {
             val raw = TvImageCache.fetchText(WEATHER_URL, timeoutMs = 7000)
             val current = JSONObject(raw).getJSONObject("current")
-            val temp = current.getDouble("temperature_2m").toInt()
+            val temp = current.getDouble("temperature_2m").roundToInt()
             val code = current.optInt("weather_code", -1)
             val condition = describeCondition(code, temp)
             prefs.edit()

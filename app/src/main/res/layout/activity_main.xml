@@ -189,6 +189,68 @@
             </LinearLayout>
         </LinearLayout>
 
+        <!-- Faixa superior: APLICATIVOS (ou APPS RECENTES no modo multitarefa; oculta no Futebol) -->
+        <LinearLayout
+            android:id="@+id/dockSection"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:clipChildren="false"
+            android:layout_marginBottom="8dp"
+            android:clipToPadding="false">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:layout_marginBottom="5dp">
+
+                <TextView
+                    android:id="@+id/dockLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="APLICATIVOS"
+                    android:textColor="#B8D8D8"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:letterSpacing="0.08" />
+
+                <TextView
+                    android:id="@+id/dockHint"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:text=""
+                    android:textColor="#5EEAD4"
+                    android:textSize="10.5sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <HorizontalScrollView
+                android:id="@+id/dockScroll"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:scrollbars="none"
+                android:overScrollMode="never"
+                android:clipChildren="false"
+                android:clipToPadding="false">
+
+                <LinearLayout
+                    android:id="@+id/dockContainer"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="16dp"
+                    android:paddingTop="5dp"
+                    android:paddingBottom="6dp"
+                    android:clipChildren="false"
+                    android:clipToPadding="false" />
+            </HorizontalScrollView>
+        </LinearLayout>
+
         <!-- Cabeçalho da seção central -->
         <LinearLayout
             android:id="@+id/sectionHeaderRow"
@@ -270,67 +332,6 @@
                 android:clipChildren="false"
                 android:clipToPadding="false" />
         </ScrollView>
-
-        <!-- Faixa inferior: APLICATIVOS (ou APPS RECENTES no modo multitarefa; oculta no Futebol) -->
-        <LinearLayout
-            android:id="@+id/dockSection"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:clipChildren="false"
-            android:clipToPadding="false">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:layout_marginBottom="5dp">
-
-                <TextView
-                    android:id="@+id/dockLabel"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="APLICATIVOS"
-                    android:textColor="#B8D8D8"
-                    android:textSize="11sp"
-                    android:textStyle="bold"
-                    android:letterSpacing="0.08" />
-
-                <TextView
-                    android:id="@+id/dockHint"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="12dp"
-                    android:text=""
-                    android:textColor="#5EEAD4"
-                    android:textSize="10.5sp"
-                    android:visibility="gone" />
-            </LinearLayout>
-
-            <HorizontalScrollView
-                android:id="@+id/dockScroll"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:scrollbars="none"
-                android:overScrollMode="never"
-                android:clipChildren="false"
-                android:clipToPadding="false">
-
-                <LinearLayout
-                    android:id="@+id/dockContainer"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:paddingStart="6dp"
-                    android:paddingEnd="16dp"
-                    android:paddingTop="5dp"
-                    android:paddingBottom="6dp"
-                    android:clipChildren="false"
-                    android:clipToPadding="false" />
-            </HorizontalScrollView>
-        </LinearLayout>
     </LinearLayout>
 
     <!-- Camada 5: banner flutuante discreto de reconhecimento de voz -->

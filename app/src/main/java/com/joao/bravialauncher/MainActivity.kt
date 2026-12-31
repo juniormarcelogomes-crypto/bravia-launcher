@@ -133,7 +133,11 @@ class MainActivity : AppCompatActivity() {
     // Futebol
     private val footballMatches = mutableListOf<FootballMatch>()
     private var cachedFixtures: List<FixtureSnapshot> = emptyList()
-    @Volatile private var isFetchingFixtures = false
+    private val isFetchingFixtures = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var expandedMatchKey: String? = null
+    private val goalsMemory = mutableMapOf<String, List<GoalEvent>>()
+    private val goalsLoading = mutableSetOf<String>()
+    private var weatherJob: Job? = null
     private var flamengoPollingJob: Job? = null
     private var currentFlamengoLive: FlamengoLiveState? = null
     private val apiFootballKey = BuildConfig.API_FOOTBALL_KEY
@@ -229,11 +233,11 @@ class MainActivity : AppCompatActivity() {
         rebuildDock()
         contentScroll.scrollTo(0, 0)
         if (discoverItems.isEmpty()) {
-            loadDiscover(reset = true, focusFirst = true)
+            loadDiscover(reset = true)
         } else {
             showContentTab("discover")
-            contentContainer.post { mediaCards().firstOrNull()?.requestFocus() }
         }
+        dockContainer.post { dockContainer.getChildAt(0)?.requestFocus() }
     }
 
     /** Volta para uma aba de conteúdo reaproveitando o que já foi carregado. */
@@ -259,10 +263,16 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         val restored = restoreAfterTrailer()
-        if (!restored && activeTab != "football" && discoverItems.isEmpty() && trendingItems.isEmpty() && activeTab != "watch_later") {
+        if (!restored && !isLoadingMedia && activeTab != "football" && discoverItems.isEmpty() && trendingItems.isEmpty() && activeTab != "watch_later") {
             showHome()
         }
-        loadWeather()
+        weatherJob?.cancel()
+        weatherJob = lifecycleScope.launch {
+            while (isActive) {
+                loadWeather()
+                delay(10 * 60 * 1000L)
+            }
+        }
         loadFootballMatches(openGrid = activeTab == "football")
         startFlamengoSmartPolling()
         if (isRecentsMode) {
@@ -273,6 +283,7 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         flamengoPollingJob?.cancel()
+        weatherJob?.cancel()
         stopVoiceListening(hideBanner = true)
     }
 
@@ -836,7 +847,8 @@ class MainActivity : AppCompatActivity() {
             else -> ""
         }
         val next = footballMatches.firstOrNull {
-            FootballRepository.isFlamengoMatch(it) && it.stableKey != matchedJson?.stableKey
+            FootballRepository.isFlamengoMatch(it) && it.stableKey != matchedJson?.stableKey &&
+                FootballRepository.statusByTime(it) == null && !FootballRepository.isPastMatch(it)
         }
         flamengoMetaText?.text = if (next != null) "Próx: ${next.home} × ${next.away} • ${next.date} ${next.time}" else statusOrDate
         flamengoMetaText?.setTextColor(
@@ -943,15 +955,13 @@ class MainActivity : AppCompatActivity() {
             f == null || !f.isFinished
         }
 
-    private fun performFixturesFetch(now: Long, dayKey: String, countToday: Int) {
-        if (isFetchingFixtures || countToday >= 95) return
-        isFetchingFixtures = true
+    private fun performFixturesFetch(now: Long, dayKey: String) {
+        if (!isFetchingFixtures.compareAndSet(false, true)) return
         try {
             val fresh = FootballRepository.fetchFlamengoFromApi(
                 prefs = prefs,
                 apiFootballKey = apiFootballKey,
                 dayKey = dayKey,
-                currentCount = countToday,
                 nowMs = now
             )
             val updatedFixtures = FootballRepository.loadCachedFixtures(prefs)
@@ -977,7 +987,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         } finally {
-            isFetchingFixtures = false
+            isFetchingFixtures.set(false)
         }
     }
 
@@ -986,8 +996,6 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             val now = System.currentTimeMillis()
             val dayKey = FootballRepository.todayKeyBr(now)
-            val savedDay = prefs.getString("flamengo_api_day", "")
-            val countToday = if (savedDay == dayKey) prefs.getInt("flamengo_api_count", 0) else 0
             val lastFetch = prefs.getLong("flamengo_api_last_fetch", 0L)
             val retryAfter = prefs.getLong("fixtures_empty_retry_after", 0L)
 
@@ -995,8 +1003,8 @@ class MainActivity : AppCompatActivity() {
             val needOthers = hasUnfinishedStartedOtherMatch() && (now - lastFetch) >= 5 * 60 * 1000L
             val forceAllowed = force && (now - lastFetch) >= 60 * 1000L
 
-            if ((needInitial || needOthers || forceAllowed) && countToday < 95) {
-                performFixturesFetch(now, dayKey, countToday)
+            if ((needInitial || needOthers || forceAllowed) && FootballRepository.quotaUsed(prefs) < FootballRepository.otherQuotaLimit(prefs)) {
+                performFixturesFetch(now, dayKey)
             }
         }
     }
@@ -1007,8 +1015,6 @@ class MainActivity : AppCompatActivity() {
             while (isActive) {
                 val now = System.currentTimeMillis()
                 val dayKey = FootballRepository.todayKeyBr(now)
-                val savedDay = prefs.getString("flamengo_api_day", "")
-                val countToday = if (savedDay == dayKey) prefs.getInt("flamengo_api_count", 0) else 0
                 val lastFetch = prefs.getLong("flamengo_api_last_fetch", 0L)
                 val retryAfter = prefs.getLong("fixtures_empty_retry_after", 0L)
 
@@ -1023,7 +1029,8 @@ class MainActivity : AppCompatActivity() {
                 val stale = ts != null && (now - ts) > threeH
 
                 val minIntervalMs = when {
-                    isLiveMatch -> 3 * 60 * 1000L
+                    (isLiveMatch || (recentAfter && !isFinished)) ->
+                        (if (FootballRepository.quotaUsed(prefs) < 80) 2 else 3) * 60 * 1000L
                     nearKickoff -> 5 * 60 * 1000L
                     (soonBefore || recentAfter) && isFinished -> 60 * 60 * 1000L
                     soonBefore || recentAfter -> 30 * 60 * 1000L
@@ -1033,8 +1040,9 @@ class MainActivity : AppCompatActivity() {
 
                 // Ao atualizar sobre versão antiga, fixtures_day_cache está vazio: busca 1x imediatamente.
                 val needsInitialFixtures = cachedFixtures.isEmpty() && now >= retryAfter
-                if ((needsInitialFixtures || (now - lastFetch) >= minIntervalMs || savedDay != dayKey) && countToday < 95) {
-                    performFixturesFetch(now, dayKey, countToday)
+                if ((needsInitialFixtures || (now - lastFetch) >= minIntervalMs ||
+                        dayKey != FootballRepository.todayKeyBr(lastFetch)) && FootballRepository.quotaUsed(prefs) < 99) {
+                    performFixturesFetch(now, dayKey)
                 }
                 delay(60_000L)
             }
@@ -1070,7 +1078,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         val upcoming = footballMatches.filterNot { FootballRepository.isPastMatch(it) }
-        if (upcoming.isEmpty()) {
+        // Jogo da noite anterior continua visível quando já há melhores momentos
+        val yesterday = footballMatches.filter { it.highlightsUrl != null && FootballRepository.isYesterday(it) }
+        if (upcoming.isEmpty() && yesterday.isEmpty()) {
             sectionTitle.text = "FUTEBOL"
             renderFootballEmpty("Agenda desatualizada: ainda não há jogos de hoje.")
             return
@@ -1090,7 +1100,7 @@ class MainActivity : AppCompatActivity() {
             sectionSubtitle.visibility = View.GONE
         }
 
-        val ordered = listToShow.sortedBy { FootballRepository.sortKey(it) }
+        val ordered = listToShow.sortedBy { FootballRepository.sortKey(it) } + yesterday
         val focusedKey = footballGrid.focusedChild?.tag
         val matchedFla = FootballRepository.findMatchingFlamengoJson(footballMatches, currentFlamengoLive)
 
@@ -1112,8 +1122,13 @@ class MainActivity : AppCompatActivity() {
         ordered.forEach { match ->
             val isFla = FootballRepository.isFlamengoMatch(match)
             val live = if (isFla && matchedFla != null && match.stableKey == matchedFla.stableKey) currentFlamengoLive else null
-            val fixture = if (!isFla) FootballRepository.findMatchingFixture(match, cachedFixtures) else null
-            val card = buildFootballCard(match, live, fixture, isFla, cardW, gap, showDate)
+            var fixture = FootballRepository.findMatchingFixture(match, cachedFixtures)
+            val id = live?.fixtureId
+            if (live != null && id != null) {
+                fixture = FixtureSnapshot(id, live.homeName, live.awayName, live.homeGoals, live.awayGoals,
+                    live.statusShort, live.elapsed, live.timestampMs)
+            }
+            val card = buildFootballCard(match, live, fixture, isFla, cardW, gap, showDate || match in yesterday)
             card.tag = match.stableKey
             footballGrid.addView(card)
         }
@@ -1257,20 +1272,17 @@ class MainActivity : AppCompatActivity() {
         val fixtureHomeGoals = if (fixtureReversed) fixture?.awayGoals else fixture?.homeGoals
         val fixtureAwayGoals = if (fixtureReversed) fixture?.homeGoals else fixture?.awayGoals
 
-        val showFlaScore = live != null && (live.isLive || live.isFinished) &&
-            live.homeGoals != null && live.awayGoals != null
-        val showOtherScore = !isFla && fixture != null && (fixture.isLive || fixture.isFinished) &&
+        val showOtherScore = fixture != null && (fixture.isLive || fixture.isFinished) &&
             fixtureHomeGoals != null && fixtureAwayGoals != null
         val centerMain = when {
-            showFlaScore -> "${live?.homeGoals} × ${live?.awayGoals}"
             showOtherScore -> "$fixtureHomeGoals × $fixtureAwayGoals"
             else -> match.time.ifBlank { "--:--" }
         }
         val statusText = when {
             live != null && live.isLive -> "● AO VIVO " + (live.elapsed?.let { "${it}'" } ?: live.statusShort)
             live != null && live.isFinished -> "ENCERRADO"
-            !isFla && fixture != null && fixture.isLive -> "● AO VIVO " + (fixture.elapsed?.let { "${it}'" } ?: fixture.statusShort)
-            !isFla && fixture != null && fixture.isFinished -> "ENCERRADO"
+            fixture != null && fixture.isLive -> "● AO VIVO " + (fixture.elapsed?.let { "${it}'" } ?: fixture.statusShort)
+            fixture != null && fixture.isFinished -> "ENCERRADO"
             else -> FootballRepository.statusByTime(match) ?: if (!showDate) match.date else ""
         }
 
@@ -1326,8 +1338,8 @@ class MainActivity : AppCompatActivity() {
                     setTextColor(
                         Color.parseColor(
                             when {
-                                (live != null && live.isLive) || (!isFla && fixture != null && fixture.isLive) -> "#FCA5A5"
-                                (live != null && live.isFinished) || (!isFla && fixture != null && fixture.isFinished) -> "#94A3B8"
+                                (live != null && live.isLive) || (fixture != null && fixture.isLive) -> "#FCA5A5"
+                                (live != null && live.isFinished) || (fixture != null && fixture.isFinished) -> "#94A3B8"
                                 else -> "#7DD3C8"
                             }
                         )
@@ -1367,45 +1379,44 @@ class MainActivity : AppCompatActivity() {
         }
         card.addView(channelsRow)
 
-        val canShowGoals = !isFla && fixture != null && (fixture.isLive || fixture.isFinished)
-        if (match.hasYouTube) {
-            card.addView(TextView(this).apply {
-                text = listOfNotNull("▶ YouTube", match.youtubeBroadcaster).joinToString(" • ")
-                setTextColor(Color.parseColor("#FCA5A5"))
-                textSize = 9.5f
-                gravity = Gravity.CENTER
-                setPadding(0, dp(6), 0, 0)
+        val canShowGoals = fixture != null && (fixture.isLive || fixture.isFinished)
+        val finished = fixture?.isFinished == true || FootballRepository.statusByTime(match) == "ENCERRADO"
+        val canWatch = match.hasYouTube && !finished
+        val expandable = canShowGoals || canWatch || match.highlightsUrl != null
+        val expanded = expandable && expandedMatchKey == match.stableKey
+
+        if (expanded) {
+            card.addView(View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply {
+                    topMargin = dp(8); bottomMargin = dp(6)
+                }
+                setBackgroundColor(Color.parseColor("#18FFFFFF"))
             })
-        } else if (canShowGoals) {
-            card.addView(TextView(this).apply {
-                text = "OK: ver gols e minutos"
-                setTextColor(Color.parseColor("#9CC2C7"))
-                textSize = 9f
-                gravity = Gravity.CENTER
-                setPadding(0, dp(6), 0, 0)
-            })
+            if (canShowGoals && fixture != null) addGoals(card, match, fixture)
+            val buttons = mutableListOf<TextView>()
+            match.highlightsUrl?.let { url ->
+                buttons.add(cardButton("▶ Melhores momentos") {
+                    if (ExternalApps.openYouTube(this, match.copy(youtubeLiveUrl = url), useSmartTube) ==
+                        ExternalApps.Result.FAILED
+                    ) showToast("Não foi possível abrir o vídeo")
+                })
+            }
+            if (canWatch) buttons.add(cardButton("▶ Assistir ao vivo") { openMatchYouTube(match) })
+            card.id = View.generateViewId()
+            buttons.forEachIndexed { i, btn ->
+                btn.nextFocusUpId = if (i == 0) card.id else buttons[i - 1].id
+                card.addView(btn)
+            }
+            buttons.firstOrNull()?.let { card.nextFocusDownId = it.id }
         }
 
-        if (match.hasYouTube && canShowGoals && fixture != null) {
+        if (expandable) {
             card.setOnClickListener {
-                showPanel(
-                    title = "${match.home} × ${match.away}",
-                    options = listOf("Ver gols e minutos", "Assistir no YouTube"),
-                    anchor = null
-                ) { which ->
-                    if (which == 0) showMatchGoalsPanel(match, fixture, fixtureHomeGoals, fixtureAwayGoals)
-                    else openMatchYouTube(match)
-                }
+                expandedMatchKey = if (expanded) null else match.stableKey
+                renderFootballGrid()
+                footballGrid.post { footballGrid.findViewWithTag<View>(match.stableKey)?.requestFocus() }
             }
-        } else if (canShowGoals && fixture != null) {
-            card.setOnClickListener {
-                showMatchGoalsPanel(match, fixture, fixtureHomeGoals, fixtureAwayGoals)
-            }
-        } else if (match.hasYouTube) {
-            card.setOnClickListener {
-                openMatchYouTube(match)
-            }
-        } else if (!isFla && FootballRepository.statusByTime(match) != null) {
+        } else if (FootballRepository.statusByTime(match) != null) {
             card.setOnClickListener {
                 showToast("Buscando placar...")
                 refreshOtherFixturesIfNeeded(force = true)
@@ -1415,38 +1426,72 @@ class MainActivity : AppCompatActivity() {
         return card
     }
 
+    private fun cardButton(label: String, onClick: () -> Unit) = TextView(this).apply {
+        id = View.generateViewId()
+        text = label
+        setTextColor(Color.WHITE)
+        textSize = 11f
+        gravity = Gravity.CENTER
+        setPadding(dp(10), dp(6), dp(10), dp(6))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(6) }
+        isFocusable = true
+        isFocusableInTouchMode = true
+        background = makeListItemBg(false)
+        setOnFocusChangeListener { v, f -> v.background = makeListItemBg(f) }
+        setOnClickListener { onClick() }
+    }
+
+    /** Gols discretos: mandante à esquerda, visitante à direita. */
+    private fun addGoals(card: LinearLayout, match: FootballMatch, fixture: FixtureSnapshot) {
+        fun note(text: String) = card.addView(TextView(this).apply {
+            this.text = text
+            setTextColor(Color.parseColor("#9CC2C7"))
+            textSize = 10f
+            gravity = Gravity.CENTER
+        })
+        val total = (fixture.homeGoals ?: 0) + (fixture.awayGoals ?: 0)
+        if (total == 0) return note("Sem gols")
+        val key = "${fixture.fixtureId}:$total"
+        val goals = goalsMemory[key]
+        if (goals == null) {
+            note("Carregando gols…")
+            if (goalsLoading.add(key)) lifecycleScope.launch(Dispatchers.IO) {
+                val loaded = FootballRepository.fetchGoalEvents(
+                    prefs, apiFootballKey, fixture.fixtureId, fixture.isFinished, total
+                )
+                withContext(Dispatchers.Main) {
+                    goalsMemory[key] = loaded ?: emptyList()
+                    goalsLoading.remove(key)
+                    if (activeTab == "football") renderFootballGrid()
+                }
+            }
+            return
+        }
+        if (goals.isEmpty()) return note("Gols indisponíveis agora")
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val (home, away) = goals.partition { FootballRepository.teamsMatch(match.home, it.teamName) }
+        listOf(home to Gravity.START, away to Gravity.END).forEach { (side, align) ->
+            row.addView(TextView(this).apply {
+                text = side.joinToString("\n") {
+                    val tag = when (it.detail.lowercase()) { "penalty" -> " (P)"; "own goal" -> " (GC)"; else -> "" }
+                    "${it.formatMinute()} ${it.playerName}$tag"
+                }
+                gravity = align
+                textSize = 10f
+                setTextColor(Color.parseColor("#DCEEEF"))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+        }
+        card.addView(row)
+    }
+
     private fun openMatchYouTube(match: FootballMatch) {
         when (ExternalApps.openYouTube(this, match, useSmartTube)) {
             ExternalApps.Result.OPENED -> Unit
             ExternalApps.Result.APP_ONLY -> showToast("App escolhido não abriu; usando o padrão")
             ExternalApps.Result.FAILED -> showToast("Não foi possível abrir a transmissão no YouTube")
-        }
-    }
-
-    private fun showMatchGoalsPanel(
-        match: FootballMatch,
-        fixture: FixtureSnapshot,
-        homeGoals: Int?,
-        awayGoals: Int?
-    ) {
-        showToast("Carregando gols...")
-        lifecycleScope.launch(Dispatchers.IO) {
-            val goals = FootballRepository.fetchGoalEvents(
-                prefs = prefs,
-                apiFootballKey = apiFootballKey,
-                fixtureId = fixture.fixtureId,
-                isFinished = fixture.isFinished
-            )
-            withContext(Dispatchers.Main) {
-                val score = if (homeGoals != null && awayGoals != null) " $homeGoals × $awayGoals " else " × "
-                val title = "${match.home}$score${match.away}"
-                val lines = when {
-                    goals == null -> listOf("Não foi possível carregar os gols agora")
-                    goals.isEmpty() -> listOf("Sem gols registrados")
-                    else -> goals.map { it.formatLabel() }
-                }
-                showPanel(title = title, options = lines, anchor = null, widthDp = 360) {}
-            }
         }
     }
 
@@ -2230,11 +2275,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showToolsMenu() {
-        val options = listOf("Apps recentes", "Limpar cache", "Wi-Fi", "Entradas HDMI", "Reprodutores", "Configurações da TV")
+        val options = listOf("Apps recentes", "Encerrar apps e limpar", "Wi-Fi", "Entradas HDMI", "Reprodutores", "Configurações da TV")
         showPanel("Ajustes", options) { which ->
             when (which) {
                 0 -> toggleRecentsMode()
-                1 -> clearAppCache()
+                1 -> { closeAllBackgroundApps(); clearAppCache() }
                 2 -> startActivitySafe(Intent(Settings.ACTION_WIFI_SETTINGS))
                 3 -> toggleHdmiBar()
                 4 -> showPlayerSettings()
@@ -2604,7 +2649,7 @@ class MainActivity : AppCompatActivity() {
             onLongClick = null
         )
         closeAllTile.setOnKeyListener { _, keyCode, event ->
-            if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+            if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                 dockContainer.post { exitRecentsMode() }
                 false
             } else {
@@ -2658,42 +2703,35 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun killSingleBackgroundApp(pkg: String, label: String) {
-        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        try {
-            am?.killBackgroundProcesses(pkg)
+        forceStop(listOf(pkg), "$label encerrado") {
             recentPackages.remove(pkg)
             saveRecentPackages()
-            showToast("$label encerrado")
             renderRecentsCarousel(focusFirst = true)
-        } catch (_: Exception) {
-            showToast("O sistema restringiu encerrar $label")
         }
     }
 
     private fun closeAllBackgroundApps() {
-        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val targets = recentPackages.filter { it != packageName }.distinct()
-        var attempted = 0
-        var restricted = false
-        targets.forEach { pkg ->
-            try {
-                am?.killBackgroundProcesses(pkg)
-                attempted++
-            } catch (_: SecurityException) {
-                restricted = true
-            } catch (_: Exception) {
-                restricted = true
+        val apps = getLaunchableApps().map { it.activityInfo.packageName } + recentPackages
+        forceStop(apps, "Apps encerrados") {
+            recentPackages.clear()
+            saveRecentPackages()
+            if (isRecentsMode) exitRecentsMode()
+        }
+    }
+
+    private fun forceStop(packages: List<String>, done: String, onSuccess: () -> Unit) {
+        showToast("Encerrando… se a TV pedir, marque \"Sempre permitir\"")
+        lifecycleScope.launch(Dispatchers.IO) {
+            val ok = AdbCleaner.forceStop(applicationContext, packages)
+            withContext(Dispatchers.Main) {
+                if (ok) {
+                    onSuccess()
+                    showToast(done)
+                } else {
+                    showToast("Não foi possível usar o ADB. Verifique a depuração de rede da TV.")
+                }
             }
         }
-        recentPackages.clear()
-        saveRecentPackages()
-        val msg = when {
-            restricted -> "Limpeza parcial concluída (sistema protege alguns apps)"
-            attempted > 0 -> "$attempted app(s) em segundo plano encerrado(s)"
-            else -> "Nenhum app em segundo plano pendente"
-        }
-        showToast(msg)
-        exitRecentsMode()
     }
 
     private fun createAppTile(
@@ -3433,6 +3471,12 @@ class MainActivity : AppCompatActivity() {
             appsDrawerOverlay.visibility == View.VISIBLE -> closeAppsDrawer()
             isReorderMode -> exitReorderMode()
             isRecentsMode -> exitRecentsMode()
+            activeTab == "football" && expandedMatchKey != null -> {
+                val key = expandedMatchKey
+                expandedMatchKey = null
+                renderFootballGrid()
+                footballGrid.post { footballGrid.findViewWithTag<View>(key)?.requestFocus() }
+            }
             activeTab == "football" -> toggleFootballView()
             // Como é a tela inicial (HOME), mantém o usuário na launcher.
             else -> btnDiscover.requestFocus()

@@ -28,7 +28,8 @@ data class FootballMatch(
     val leagueLogo: String = "",
     val youtubeLiveUrl: String? = null,
     val youtubeChannelUrl: String? = null,
-    val youtubeBroadcaster: String? = null
+    val youtubeBroadcaster: String? = null,
+    val highlightsUrl: String? = null
 ) {
     val hasYouTube: Boolean
         get() = youtubeLiveUrl != null || youtubeChannelUrl != null
@@ -251,7 +252,8 @@ object FootballRepository {
                     youtubeChannelUrl = optText(obj, "youtubeChannelUrl")
                         ?: CAZETV_URL.takeIf { channels.any { normName(it) == "cazetv" } },
                     youtubeBroadcaster = optText(obj, "youtubeBroadcaster")
-                        ?: "CazéTV".takeIf { channels.any { normName(it) == "cazetv" } }
+                        ?: "CazéTV".takeIf { channels.any { normName(it) == "cazetv" } },
+                    highlightsUrl = optText(obj, "highlightsUrl")
                 )
                 if (seenKeys.add(match.stableKey)) {
                     out.add(match)
@@ -262,7 +264,8 @@ object FootballRepository {
                     out[i2] = old.copy(
                         youtubeLiveUrl = old.youtubeLiveUrl ?: match.youtubeLiveUrl,
                         youtubeChannelUrl = old.youtubeChannelUrl ?: match.youtubeChannelUrl,
-                        youtubeBroadcaster = old.youtubeBroadcaster ?: match.youtubeBroadcaster
+                        youtubeBroadcaster = old.youtubeBroadcaster ?: match.youtubeBroadcaster,
+                        highlightsUrl = old.highlightsUrl ?: match.highlightsUrl
                     )
                 }
             }
@@ -285,7 +288,7 @@ object FootballRepository {
         allMatches: List<FootballMatch>,
         live: FlamengoLiveState?
     ): FootballMatch? {
-        val flaMatches = allMatches.filter { isFlamengoMatch(it) }
+        val flaMatches = allMatches.filter { isFlamengoMatch(it) && !isPastMatch(it) }
         if (flaMatches.isEmpty()) return null
         if (live == null) return flaMatches.first()
 
@@ -398,6 +401,7 @@ object FootballRepository {
                 cal.set(Calendar.MONTH, month - 1)
                 cal.set(Calendar.DAY_OF_MONTH, day)
                 if (month - 1 - now < -6) cal.add(Calendar.YEAR, 1)
+                if (month - 1 - now > 6) cal.add(Calendar.YEAR, -1)
             }
         }
         cal.set(Calendar.HOUR_OF_DAY, t.groupValues[1].toInt())
@@ -422,7 +426,30 @@ object FootballRepository {
     private const val FIXTURES_CACHE_KEY = "fixtures_day_cache"
     private const val GOALS_CACHE_KEY = "fixture_goals_cache"
     private const val MAX_CACHED_GOAL_FIXTURES = 40
-    private const val LIVE_GOALS_CACHE_TTL_MS = 3 * 60 * 1000L
+    private const val LIVE_GOALS_CACHE_TTL_MS = 2 * 60 * 1000L
+
+    fun isYesterday(m: FootballMatch): Boolean =
+        todayKeyBr(sortKey(m).coerceAtMost(4_000_000_000_000L)) == todayKeyBr(System.currentTimeMillis() - 86_400_000L)
+
+    /** A cota da API-Football vira à meia-noite UTC e inclui o que o guia consumiu. */
+    private fun quotaDay(): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date())
+
+    fun quotaUsed(prefs: SharedPreferences): Int =
+        if (prefs.getString("api_quota_day", "") == quotaDay()) prefs.getInt("api_quota_used", 0) else 0
+
+    private fun recordQuota(prefs: SharedPreferences, conn: HttpURLConnection) {
+        val remaining = conn.getHeaderField("x-ratelimit-requests-remaining")?.toIntOrNull()
+        val used = if (remaining != null) 100 - remaining else quotaUsed(prefs) + 1
+        prefs.edit().putString("api_quota_day", quotaDay()).putInt("api_quota_used", used).apply()
+    }
+
+    /** Teto para o que não é Flamengo: em dia de jogo, 70 consultas ficam reservadas. */
+    fun otherQuotaLimit(prefs: SharedPreferences): Int {
+        val fla = prefs.getString("flamengo_live_cache", null)?.let { parseFlamengoLiveJson(it) }
+        val ts = fla?.timestampMs ?: return 90
+        return if (!fla.isFinished && todayKeyBr(ts) == todayKeyBr()) 30 else 90
+    }
 
     private fun teamTokens(name: String): Set<String> =
         normName(name)
@@ -430,7 +457,7 @@ object FootballRepository {
             .filter { it.length >= 3 && it !in ignoredTokens }
             .toSet()
 
-    private fun teamsMatch(jsonTeam: String, apiTeam: String): Boolean {
+    fun teamsMatch(jsonTeam: String, apiTeam: String): Boolean {
         val a = normName(jsonTeam)
         val b = normName(apiTeam)
         if (a.isBlank() || b.isBlank()) return false
@@ -524,7 +551,8 @@ object FootballRepository {
         prefs: SharedPreferences,
         apiFootballKey: String,
         fixtureId: Int,
-        isFinished: Boolean
+        isFinished: Boolean,
+        expectedGoals: Int
     ): List<GoalEvent>? {
         val now = System.currentTimeMillis()
         val cacheRoot = try {
@@ -538,7 +566,7 @@ object FootballRepository {
             val cachedFinished = cachedEntry.optBoolean("finished", false)
             val fetchedAt = cachedEntry.optLong("fetchedAt", 0L)
             val freshEnough = cachedFinished || (now - fetchedAt < LIVE_GOALS_CACHE_TTL_MS)
-            if (freshEnough) {
+            if (freshEnough && (cachedEntry.optJSONArray("goals")?.length() ?: 0) >= expectedGoals) {
                 return parseCachedGoalList(cachedEntry.optJSONArray("goals"))
             }
         }
@@ -546,10 +574,7 @@ object FootballRepository {
         if (apiFootballKey.isBlank() || apiFootballKey.startsWith("COLE_")) {
             return cachedEntry?.let { parseCachedGoalList(it.optJSONArray("goals")) }
         }
-        val dayKey = todayKeyBr(now)
-        val savedDay = prefs.getString("flamengo_api_day", "")
-        val countToday = if (savedDay == dayKey) prefs.getInt("flamengo_api_count", 0) else 0
-        if (countToday >= 95) {
+        if (quotaUsed(prefs) >= otherQuotaLimit(prefs)) {
             return cachedEntry?.let { parseCachedGoalList(it.optJSONArray("goals")) }
         }
 
@@ -563,22 +588,25 @@ object FootballRepository {
             }
             conn = c
             val code = c.responseCode
-            prefs.edit()
-                .putString("flamengo_api_day", dayKey)
-                .putInt("flamengo_api_count", countToday + 1)
-                .apply()
+            recordQuota(prefs, c)
             if (code !in 200..299) {
                 return cachedEntry?.let { parseCachedGoalList(it.optJSONArray("goals")) }
             }
             val body = c.inputStream.bufferedReader().use { it.readText() }
-            val resp = JSONObject(body).optJSONArray("response") ?: JSONArray()
+            val root = JSONObject(body)
+            // A API devolve HTTP 200 também em erro de cota ou de chave
+            val errors = root.opt("errors")
+            if ((errors is JSONObject && errors.length() > 0) || (errors is JSONArray && errors.length() > 0)) {
+                return cachedEntry?.let { parseCachedGoalList(it.optJSONArray("goals")) }
+            }
+            val resp = root.optJSONArray("response") ?: JSONArray()
             val goals = parseGoalEventsResponse(resp)
 
             val goalsArr = JSONArray()
             goals.forEach { goalsArr.put(it.toJson()) }
             val entry = JSONObject().apply {
                 put("fetchedAt", now)
-                put("finished", isFinished)
+                put("finished", isFinished && goals.isNotEmpty())
                 put("goals", goalsArr)
             }
             cacheRoot.put(cacheKey, entry)
@@ -650,7 +678,6 @@ object FootballRepository {
         prefs: SharedPreferences,
         apiFootballKey: String,
         dayKey: String,
-        currentCount: Int,
         nowMs: Long
     ): FlamengoLiveState? {
         if (apiFootballKey.isBlank() || apiFootballKey.startsWith("COLE_")) return null
@@ -666,11 +693,8 @@ object FootballRepository {
             }
             conn = c
             val code = c.responseCode
-            prefs.edit()
-                .putLong("flamengo_api_last_fetch", nowMs)
-                .putString("flamengo_api_day", dayKey)
-                .putInt("flamengo_api_count", currentCount + 1)
-                .apply()
+            prefs.edit().putLong("flamengo_api_last_fetch", nowMs).apply()
+            recordQuota(prefs, c)
 
             if (code !in 200..299) return null
             val body = c.inputStream.bufferedReader().use { it.readText() }
@@ -742,7 +766,8 @@ object FootballRepository {
 
     fun presetLogoFor(teamName: String): String? {
         val n = normName(teamName)
-        return presetClubLogos.entries.firstOrNull { n.contains(it.key) }?.value
+        // Nome exato: "Grêmio Novorizontino" não pode receber o escudo do Grêmio
+        return presetClubLogos[n] ?: presetClubLogos[n.removeSuffix(" da gama")]
     }
 
     suspend fun resolveBadgeUrl(
@@ -799,10 +824,7 @@ object FootballRepository {
 
         // 2) Fallback API-Football (somente se não achou no TheSportsDB e dentro da cota)
         if (found == null && apiFootballKey.isNotBlank() && !apiFootballKey.startsWith("COLE_") && normalized.length >= 3) {
-            val dayKey = todayKeyBr()
-            val savedDay = prefs.getString("flamengo_api_day", "")
-            val count = if (savedDay == dayKey) prefs.getInt("flamengo_api_count", 0) else 0
-            if (count < 75) {
+            if (quotaUsed(prefs) < minOf(75, otherQuotaLimit(prefs))) {
                 var conn: HttpURLConnection? = null
                 try {
                     val q = URLEncoder.encode(normalized, "UTF-8")
@@ -814,10 +836,7 @@ object FootballRepository {
                     }
                     conn = c
                     val code = c.responseCode
-                    prefs.edit()
-                        .putString("flamengo_api_day", dayKey)
-                        .putInt("flamengo_api_count", count + 1)
-                        .apply()
+                    recordQuota(prefs, c)
                     if (code in 200..299) {
                         gotAnswer = true
                         val body = c.inputStream.bufferedReader().use { it.readText() }
