@@ -60,80 +60,7 @@
             android:clipChildren="false"
             android:clipToPadding="false">
 
-            <!-- Navegação principal (sem aba fixa de texto "FUTEBOL") -->
-            <LinearLayout
-                android:id="@+id/navTabsRow"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:paddingTop="4dp"
-                android:clipChildren="false"
-                android:clipToPadding="false">
-
-                <Button
-                    android:id="@+id/btnDiscover"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="6dp"
-                    android:minWidth="0dp"
-                    android:paddingStart="16dp"
-                    android:paddingEnd="16dp"
-                    android:text="DESCUBRA"
-                    android:textAllCaps="true"
-                    android:textSize="12sp"
-                    android:focusable="true"
-                    android:focusableInTouchMode="true" />
-
-                <Button
-                    android:id="@+id/btnTrending"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="6dp"
-                    android:minWidth="0dp"
-                    android:paddingStart="16dp"
-                    android:paddingEnd="16dp"
-                    android:text="EM ALTA"
-                    android:textAllCaps="true"
-                    android:textSize="12sp"
-                    android:focusable="true"
-                    android:focusableInTouchMode="true" />
-
-                <LinearLayout
-                    android:id="@+id/btnWatchLater"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:paddingStart="13dp"
-                    android:paddingEnd="15dp"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:focusableInTouchMode="true"
-                    android:contentDescription="Assistir Depois">
-
-                    <ImageView
-                        android:id="@+id/watchLaterIcon"
-                        android:layout_width="14dp"
-                        android:layout_height="14dp"
-                        android:layout_marginEnd="6dp"
-                        android:scaleType="fitCenter"
-                        android:importantForAccessibility="no" />
-
-                    <TextView
-                        android:id="@+id/watchLaterLabel"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="ASSISTIR DEPOIS"
-                        android:textAllCaps="true"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:textColor="#94A3B8"
-                        android:maxLines="1" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <View
+<View
                 android:layout_width="0dp"
                 android:layout_height="1dp"
                 android:layout_weight="1" />
@@ -250,6 +177,79 @@
                     android:clipToPadding="false" />
             </HorizontalScrollView>
         </LinearLayout>
+
+            <!-- Navegação principal (sem aba fixa de texto "FUTEBOL") -->
+            <LinearLayout
+                android:id="@+id/navTabsRow"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingTop="4dp"
+                android:clipChildren="false"
+                android:clipToPadding="false">
+
+                <Button
+                    android:id="@+id/btnDiscover"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="6dp"
+                    android:minWidth="0dp"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:text="DESCUBRA"
+                    android:textAllCaps="true"
+                    android:textSize="12sp"
+                    android:focusable="true"
+                    android:focusableInTouchMode="true" />
+
+                <Button
+                    android:id="@+id/btnTrending"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="6dp"
+                    android:minWidth="0dp"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:text="EM ALTA"
+                    android:textAllCaps="true"
+                    android:textSize="12sp"
+                    android:focusable="true"
+                    android:focusableInTouchMode="true" />
+
+                <LinearLayout
+                    android:id="@+id/btnWatchLater"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="13dp"
+                    android:paddingEnd="15dp"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:focusableInTouchMode="true"
+                    android:contentDescription="Assistir Depois">
+
+                    <ImageView
+                        android:id="@+id/watchLaterIcon"
+                        android:layout_width="14dp"
+                        android:layout_height="14dp"
+                        android:layout_marginEnd="6dp"
+                        android:scaleType="fitCenter"
+                        android:importantForAccessibility="no" />
+
+                    <TextView
+                        android:id="@+id/watchLaterLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="ASSISTIR DEPOIS"
+                        android:textAllCaps="true"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="#94A3B8"
+                        android:maxLines="1" />
+                </LinearLayout>
+            </LinearLayout>
 
         <!-- Cabeçalho da seção central -->
         <LinearLayout

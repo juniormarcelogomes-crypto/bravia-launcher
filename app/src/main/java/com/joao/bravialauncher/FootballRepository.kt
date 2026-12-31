@@ -29,7 +29,8 @@ data class FootballMatch(
     val youtubeLiveUrl: String? = null,
     val youtubeChannelUrl: String? = null,
     val youtubeBroadcaster: String? = null,
-    val highlightsUrl: String? = null
+    val highlightsUrl: String? = null,
+    val score: String? = null
 ) {
     val hasYouTube: Boolean
         get() = youtubeLiveUrl != null || youtubeChannelUrl != null
@@ -260,7 +261,8 @@ object FootballRepository {
                         ?: CAZETV_URL.takeIf { channels.any { normName(it) == "cazetv" } },
                     youtubeBroadcaster = optText(obj, "youtubeBroadcaster")
                         ?: "CazéTV".takeIf { channels.any { normName(it) == "cazetv" } },
-                    highlightsUrl = optText(obj, "highlightsUrl")
+                    highlightsUrl = optText(obj, "highlightsUrl"),
+                    score = optText(obj, "score")
                 )
                 if (seenKeys.add(match.stableKey)) {
                     out.add(match)

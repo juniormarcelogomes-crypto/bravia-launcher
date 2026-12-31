@@ -183,6 +183,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         bindViews()
+        setupScreenRules()
         setupBackgroundTheme()
         loadRecentPackages()
         setupTopNavigation()
@@ -204,6 +205,40 @@ class MainActivity : AppCompatActivity() {
 
         addOnNewIntentListener { handleLauncherIntent(it) }
         handleLauncherIntent(intent)
+    }
+
+    private fun setupScreenRules() {
+        val header = findViewById<View>(R.id.sectionHeaderRow)
+        val tabs = findViewById<View>(R.id.navTabsRow)
+        sectionTitle.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                val t = s.toString()
+                header.visibility = if (t == "DESCUBRA" || t.startsWith("EM ALTA")) View.GONE else View.VISIBLE
+                tabs.visibility = if (activeTab == "football") View.GONE else View.VISIBLE
+            }
+        })
+
+        // O cursor fica dentro da função aberta
+        window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
+            val area: ViewGroup = when {
+                appsDrawerOverlay.visibility == View.VISIBLE -> appsDrawerOverlay
+                hdmiBarOverlay.visibility == View.VISIBLE -> hdmiBarOverlay
+                footballScroll.visibility == View.VISIBLE -> findViewById(R.id.footballScroll)
+                else -> return@addOnGlobalFocusChangeListener
+            }
+            fun inside(v: View?): Boolean =
+                v != null && generateSequence(v) { it.parent as? View }.any { it === area }
+            if (new != null && !inside(new)) {
+                area.post {
+                    if (area.isShown && !inside(currentFocus)) {
+                        if (old != null && inside(old) && old.isAttachedToWindow) old.requestFocus()
+                        else area.requestFocus()
+                    }
+                }
+            }
+        }
     }
 
     private fun handleLauncherIntent(i: Intent) {
@@ -892,6 +927,7 @@ class MainActivity : AppCompatActivity() {
 
         if (footballMatches.isNotEmpty()) {
             renderFootballGrid()
+            footballGrid.post { footballGrid.getChildAt(0)?.requestFocus() }
         } else {
             sectionTitle.text = "FUTEBOL"
             sectionSubtitle.visibility = View.GONE
@@ -1056,6 +1092,8 @@ class MainActivity : AppCompatActivity() {
         footballGrid.columnCount = 1
         footballGrid.addView(TextView(this).apply {
             text = message
+            isFocusable = true
+            post { requestFocus() }
             setTextColor(Color.parseColor("#CBD5E1"))
             textSize = 14f
             setPadding(dp(12), dp(24), dp(12), dp(12))
@@ -1262,12 +1300,19 @@ class MainActivity : AppCompatActivity() {
         val fixtureReversed = fixture != null && FootballRepository.isFixtureReversed(match, fixture)
         val fixtureHomeGoals = if (fixtureReversed) fixture?.awayGoals else fixture?.homeGoals
         val fixtureAwayGoals = if (fixtureReversed) fixture?.homeGoals else fixture?.awayGoals
+        // Guarda o placar final: o cache da API é trocado no dia seguinte
+        val scoreKey = "final_${match.stableKey}"
+        if (fixture?.isFinished == true && fixtureHomeGoals != null && fixtureAwayGoals != null) {
+            prefs.edit().putString(scoreKey, "$fixtureHomeGoals × $fixtureAwayGoals").apply()
+        }
+        val savedScore = prefs.getString(scoreKey, null)
+            ?: match.score?.replace("-", "×")?.takeIf { FootballRepository.statusByTime(match) == "ENCERRADO" }
 
         val showOtherScore = fixture != null && (fixture.isLive || fixture.isFinished) &&
             fixtureHomeGoals != null && fixtureAwayGoals != null
         val centerMain = when {
             showOtherScore -> "$fixtureHomeGoals × $fixtureAwayGoals"
-            else -> match.time.ifBlank { "--:--" }
+            else -> savedScore ?: match.time.ifBlank { "--:--" }
         }
         val statusText = when {
             live != null && live.isLive -> "● AO VIVO " + (live.elapsed?.let { "${it}'" } ?: live.statusShort)
