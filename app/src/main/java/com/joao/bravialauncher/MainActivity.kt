@@ -1077,30 +1077,21 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val upcoming = footballMatches.filterNot { FootballRepository.isPastMatch(it) }
-        // Jogo da noite anterior continua visível quando já há melhores momentos
-        val yesterday = footballMatches.filter { it.highlightsUrl != null && FootballRepository.isYesterday(it) }
-        if (upcoming.isEmpty() && yesterday.isEmpty()) {
-            sectionTitle.text = "FUTEBOL"
-            renderFootballEmpty("Agenda desatualizada: ainda não há jogos de hoje.")
+        // Só os jogos de hoje e os de ontem (já encerrados), para a aba ficar leve
+        val todayList = footballMatches
+            .filter { FootballRepository.isMatchToday(it) != false }
+            .sortedBy { FootballRepository.sortKey(it) }
+        val yesterday = footballMatches
+            .filter { FootballRepository.isYesterday(it) }
+            .sortedBy { FootballRepository.sortKey(it) }
+        sectionSubtitle.visibility = View.GONE
+        if (todayList.isEmpty() && yesterday.isEmpty()) {
+            renderFootballEmpty("Nenhum jogo hoje nem ontem.")
             return
         }
-        val todayList = upcoming.filter { FootballRepository.isMatchToday(it) != false }
-        val showDate: Boolean
-        val listToShow: List<FootballMatch>
-        if (todayList.isNotEmpty()) {
-            listToShow = todayList
-            showDate = false
-            sectionTitle.text = "JOGOS DE HOJE (${todayList.size})"
-            sectionSubtitle.visibility = View.GONE
-        } else {
-            listToShow = upcoming.take(24)
-            showDate = true
-            sectionTitle.text = "FUTEBOL • PRÓXIMOS JOGOS"
-            sectionSubtitle.visibility = View.GONE
-        }
-
-        val ordered = listToShow.sortedBy { FootballRepository.sortKey(it) } + yesterday
+        sectionTitle.text = "JOGOS DE HOJE (${todayList.size})"
+        val showDate = false
+        val ordered = todayList + yesterday
         val focusedKey = footballGrid.focusedChild?.tag
         val matchedFla = FootballRepository.findMatchingFlamengoJson(footballMatches, currentFlamengoLive)
 
