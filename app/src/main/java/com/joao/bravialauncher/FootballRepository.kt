@@ -200,13 +200,20 @@ object FootballRepository {
         "atletico", "athletic", "real", "united", "city", "saint", "sao", "san"
     )
 
-    fun normName(s: String): String {
+    // Regex e nomes normalizados são reaproveitados: a comparação de jogos roda milhares de vezes
+    private val accentsRegex = Regex("\\p{InCombiningDiacriticalMarks}+")
+    private val symbolsRegex = Regex("[^a-z0-9 ]")
+    private val spacesRegex = Regex("\\s+")
+    private val normCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val tokensCache = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
+
+    fun normName(s: String): String = normCache.getOrPut(s) {
         val noAccents = Normalizer.normalize(s, Normalizer.Form.NFD)
-            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
-        return noAccents.lowercase()
-            .replace(Regex("[^a-z0-9 ]"), " ")
+            .replace(accentsRegex, "")
+        noAccents.lowercase()
+            .replace(symbolsRegex, " ")
             .trim()
-            .replace(Regex("\\s+"), " ")
+            .replace(spacesRegex, " ")
     }
 
     fun isFlamengoMatch(m: FootballMatch): Boolean =
@@ -451,11 +458,12 @@ object FootballRepository {
         return if (!fla.isFinished && todayKeyBr(ts) == todayKeyBr()) 30 else 90
     }
 
-    private fun teamTokens(name: String): Set<String> =
+    private fun teamTokens(name: String): Set<String> = tokensCache.getOrPut(name) {
         normName(name)
             .split(" ")
             .filter { it.length >= 3 && it !in ignoredTokens }
             .toSet()
+    }
 
     fun teamsMatch(jsonTeam: String, apiTeam: String): Boolean {
         val a = normName(jsonTeam)
