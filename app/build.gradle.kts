@@ -55,7 +55,11 @@ android {
 }
 
 dependencies {
-    implementation("dev.mobile:dadb:1.2.7")
+    implementation("dev.mobile:dadb:1.2.7") {
+        // A biblioteca arrasta o JUnit, que quebra o empacotamento do APK
+        exclude(group = "org.junit.jupiter")
+        exclude(group = "org.junit.platform")
+    }
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
