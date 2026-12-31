@@ -495,34 +495,12 @@ class MainActivity : AppCompatActivity() {
         refreshNavPills()
     }
 
-    private fun makeNavPillBackground(active: Boolean, focused: Boolean): Drawable {
-        val pill = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
+    // Sem fundo; só um destaque discreto no botão que está com o cursor
+    private fun makeNavPillBackground(active: Boolean, focused: Boolean): Drawable =
+        GradientDrawable().apply {
             cornerRadius = dp(999).toFloat()
-            when {
-                focused -> {
-                    setColor(Color.parseColor("#803B82F6"))
-                }
-                active -> {
-                    setColor(Color.parseColor("#22FFFFFF"))
-                }
-                else -> {
-                    setColor(Color.TRANSPARENT)
-                }
-            }
+            setColor(Color.parseColor(if (focused) "#26FFFFFF" else "#00000000"))
         }
-        if (active && !focused) {
-            val underline = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(2).toFloat()
-                setColor(Color.parseColor("#60A5FA"))
-            }
-            val layers = LayerDrawable(arrayOf<Drawable>(pill, underline))
-            layers.setLayerInset(1, dp(16), dp(31), dp(16), dp(3))
-            return layers
-        }
-        return pill
-    }
 
     private fun applyButtonPill(btn: Button, active: Boolean) {
         val focused = btn.isFocused
@@ -615,7 +593,7 @@ class MainActivity : AppCompatActivity() {
         utilitiesBar.setPadding(dp(8), dp(3), dp(8), dp(3))
         utilitiesBar.background = GradientDrawable().apply {
             cornerRadius = dp(999).toFloat()
-            setColor(Color.parseColor("#14FFFFFF"))
+            setColor(Color.TRANSPARENT)
         }
         refreshUtilityStyles()
     }
@@ -633,15 +611,14 @@ class MainActivity : AppCompatActivity() {
             val isMicListening = kind == "mic" && isListeningVoice
             val strokeColor = when {
                 isMicListening -> "#EF4444"
-                focused -> "#60A5FA"
-                active -> "#60A5FA"
+                focused -> "#00000000"
+                active -> "#00000000"
                 else -> "#00000000"
             }
             val fillColor = when {
                 isMicListening -> "#44EF4444"
-                focused && active -> "#993B82F6"
-                focused -> "#993B82F6"
-                active -> "#553B82F6"
+                focused -> "#26FFFFFF"
+                active -> "#00000000"
                 else -> "#00000000"
             }
             view.background = GradientDrawable().apply {
@@ -933,6 +910,7 @@ class MainActivity : AppCompatActivity() {
             sectionSubtitle.visibility = View.GONE
         }
         loadFootballMatches(openGrid = true)
+        Iptv.load(this) { runOnUiThread { if (activeTab == "football") renderFootballGrid() } }
     }
 
     private fun exitFootballChrome() {
@@ -1418,7 +1396,8 @@ class MainActivity : AppCompatActivity() {
         val canShowGoals = fixture != null && (fixture.isLive || fixture.isFinished)
         val finished = fixture?.isFinished == true || FootballRepository.statusByTime(match) == "ENCERRADO"
         val canWatch = match.hasYouTube && !finished
-        val expandable = canShowGoals || canWatch || match.highlightsUrl != null
+        val iptv = if (finished) emptyList() else Iptv.find(match.channels)
+        val expandable = canShowGoals || canWatch || match.highlightsUrl != null || iptv.isNotEmpty()
         val expanded = expandable && expandedMatchKey == match.stableKey
 
         if (expanded) {
@@ -1438,6 +1417,10 @@ class MainActivity : AppCompatActivity() {
                 })
             }
             if (canWatch) buttons.add(cardButton("▶ Assistir ao vivo") { openMatchYouTube(match) })
+            if (iptv.isNotEmpty()) {
+                val label = if (canWatch) "Alternativa: IPTV" else "▶ Assistir na ${iptv.first().name}"
+                buttons.add(cardButton(label) { Iptv.play(this, iptv) })
+            }
             card.id = View.generateViewId()
             buttons.forEachIndexed { i, btn ->
                 btn.nextFocusUpId = if (i == 0) card.id else buttons[i - 1].id
@@ -2348,10 +2331,10 @@ class MainActivity : AppCompatActivity() {
         } else {
             "Trailers e lives: " + if (useSmartTube) "SmartTube" else "TizenTube"
         }
-        val rows = (0..1).map { index ->
+        val rows = (0..2).map { index ->
             TextView(this).apply {
                 id = View.generateViewId()
-                text = labelFor(index)
+                text = if (index == 2) "Lista IPTV" else labelFor(index)
                 setTextColor(Color.WHITE)
                 textSize = 13f
                 gravity = Gravity.CENTER_VERTICAL
@@ -2369,6 +2352,11 @@ class MainActivity : AppCompatActivity() {
                 background = makeListItemBg(focused = false)
                 setOnFocusChangeListener { v, hasFocus -> v.background = makeListItemBg(hasFocus) }
                 setOnClickListener {
+                    if (index == 2) {
+                        dialog.dismiss()
+                        Iptv.showSettings(this@MainActivity) { if (activeTab == "football") renderFootballGrid() }
+                        return@setOnClickListener
+                    }
                     if (index == 0) prefs.edit().putBoolean("use_stremio", !useStremio).apply()
                     else prefs.edit().putBoolean("use_smarttube", !useSmartTube).apply()
                     text = labelFor(index)
