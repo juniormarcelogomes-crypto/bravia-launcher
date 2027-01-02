@@ -237,7 +237,7 @@ object Iptv {
             setTextColor(Color.parseColor("#94A3B8"))
             setPadding(a.px(4), a.px(8), 0, 0)
         }
-        dialog = panel(a, "Lista IPTV · v1.4 · ${channels.values.sumOf { it.size }} canais", listOf(row(a, modes), link, host, user, pass, delayTitle, row(a, delays), backupTitle, row(a, backups), row(a, listOf(save))))
+        dialog = panel(a, "Lista IPTV · v1.5 · ${channels.values.sumOf { it.size }} canais", listOf(row(a, modes), link, host, user, pass, delayTitle, row(a, delays), backupTitle, row(a, backups), row(a, listOf(save))))
     }
 
     /** Abre o primeiro (melhor qualidade); os outros ficam nas setas do player. */

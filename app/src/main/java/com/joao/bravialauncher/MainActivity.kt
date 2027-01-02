@@ -1417,7 +1417,8 @@ class MainActivity : AppCompatActivity() {
         card.addView(channelsRow)
 
         val canShowGoals = fixture != null && (fixture.isLive || fixture.isFinished)
-        val finished = fixture?.isFinished == true || FootballRepository.statusByTime(match) == "ENCERRADO"
+        val finished = fixture?.isFinished == true ||
+            (fixture?.isLive != true && FootballRepository.statusByTime(match) == "ENCERRADO")
         val canWatch = match.hasYouTube && !finished
         val iptv = if (finished) emptyList() else Iptv.find(match.channels)
         val expandable = canShowGoals || canWatch || match.highlightsUrl != null || iptv.isNotEmpty()

@@ -173,7 +173,7 @@ object FootballRepository {
     const val FLAMENGO_TEAM_ID = 127
     const val FLAMENGO_LOGO_URL = "https://media.api-sports.io/football/teams/127.png"
 
-    private val tzBr = TimeZone.getTimeZone("America/Sao_Paulo")
+    private val tzBr = TimeZone.getTimeZone("GMT-03:00") // fixo: TVs antigas ainda aplicam horário de verão
     private val localePtBr = Locale("pt", "BR")
     private val badgeMutex = Mutex()
     @Volatile private var lastTheSportsDbQueryMs = 0L
