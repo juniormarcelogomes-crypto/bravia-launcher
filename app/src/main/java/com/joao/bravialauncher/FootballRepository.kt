@@ -419,6 +419,10 @@ object FootballRepository {
         return cal.timeInMillis
     }
 
+    /** Já começou ou começa em até [minutes]; sem horário conhecido, libera. */
+    fun startsWithin(m: FootballMatch, minutes: Int): Boolean =
+        kickoffMs(m)?.let { System.currentTimeMillis() >= it - minutes * 60_000L } ?: true
+
     fun sortKey(m: FootballMatch): Long = kickoffMs(m) ?: Long.MAX_VALUE
 
     /** Estimativa pelo horário (Brasília): um jogo dura cerca de 2h15 com intervalo. */

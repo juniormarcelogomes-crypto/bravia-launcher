@@ -1419,8 +1419,10 @@ class MainActivity : AppCompatActivity() {
         val canShowGoals = fixture != null && (fixture.isLive || fixture.isFinished)
         val finished = fixture?.isFinished == true ||
             (fixture?.isLive != true && FootballRepository.statusByTime(match) == "ENCERRADO")
-        val canWatch = match.hasYouTube && !finished
-        val iptv = if (finished) emptyList() else Iptv.find(match.channels)
+        // O botão só aparece a partir de 15 minutos antes do jogo
+        val open = !finished && (fixture?.isLive == true || FootballRepository.startsWithin(match, 15))
+        val canWatch = match.hasYouTube && open
+        val iptv = if (open) Iptv.find(match.channels) else emptyList()
         val expandable = canShowGoals || canWatch || match.highlightsUrl != null || iptv.isNotEmpty()
         val expanded = expandable && expandedMatchKey == match.stableKey
 
@@ -1446,7 +1448,7 @@ class MainActivity : AppCompatActivity() {
             } else if (canWatch) {
                 buttons.add(cardButton("▶ Assistir") { openMatchYouTube(match) })
             }
-            if (!finished && iptv.isEmpty()) {
+            if (open && !canWatch && iptv.isEmpty()) {
                 card.addView(TextView(this).apply {
                     text = Iptv.diagnose(match.channels)
                     setTextColor(Color.parseColor("#FCD34D"))
@@ -2390,7 +2392,7 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener {
                     if (index == 2) {
                         dialog.dismiss()
-                        Iptv.showSettings(this@MainActivity) { if (activeTab == "football") renderFootballGrid() }
+                        Iptv.showSettings(this@MainActivity, footballMatches.flatMap { it.channels }) { if (activeTab == "football") renderFootballGrid() }
                         return@setOnClickListener
                     }
                     if (index == 0) prefs.edit().putBoolean("use_stremio", !useStremio).apply()

@@ -25,7 +25,7 @@ import java.net.URLEncoder
 import kotlin.concurrent.thread
 import androidx.media3.common.MediaItem as PlayerItem
 
-data class IptvChannel(val name: String, val url: String)
+data class IptvChannel(val name: String, val url: String, val tvgId: String = "")
 
 object Iptv {
     @Volatile private var channels: Map<String, List<IptvChannel>> = emptyMap()
@@ -37,21 +37,93 @@ object Iptv {
     private fun key(name: String) = FootballRepository.normName(name.replace(extras, " "))
         .replace(quality, " ").replace(" ", "")
 
-    /** Todas as versões (FHD, HD, SD) só dos canais que o guia indica para o jogo. */
-    fun find(guide: List<String>): List<IptvChannel> = guide.flatMap { g ->
-        val k = key(g)
-        val found = channels[k] ?: channels["${k}1"]
-            ?: if (k == "globo") channels.entries.firstOrNull { it.key.startsWith("globo") && it.key != "globonews" && it.key != "globoplay" }?.value else null
-        found.orEmpty()
-    }.distinctBy { it.url }.sortedBy {
-        // Melhor qualidade primeiro
-        val n = it.name.uppercase()
-        when {
+    private var app: Context? = null
+    private val noise = Regex("(?i)\\b(full ?hd|h ?265|h ?264|1080p?|720p?|50 ?fps|60 ?fps|4k)\\b")
+    private fun compact(name: String) = key(name.replace(noise, " "))
+
+    /** Sugestão automática pelo nome; ESPN 2, 3 e 4 não entram em "ESPN". */
+    private fun suggest(station: String): List<IptvChannel> {
+        val k = compact(station)
+        if (k.isEmpty()) return emptyList()
+        val all = channels.values.flatten()
+        val byName = all.filter {
+            val n = compact(it.name)
+            val at = n.indexOf(k)
+            at >= 0 && n.getOrNull(at + k.length)?.let { c -> c in '2'..'9' } != true &&
+                !(k == "globo" && (n.startsWith("globonews") || n.startsWith("globoplay")))
+        }
+        // Mesmo tvg-id = mesmo canal, ainda que o nome seja diferente
+        val ids = byName.map { it.tvgId }.filter { it.isNotEmpty() }.toSet()
+        return (byName + all.filter { it.tvgId in ids }).distinctBy { it.url }
+    }
+
+    /** O que a pessoa marcou; sem marcação (ou lista nova sem esses nomes), a sugestão. */
+    private fun linked(station: String): List<IptvChannel> {
+        val saved = app?.let { prefs(it).getStringSet("map_" + compact(station), null) }
+            ?: return suggest(station)
+        val found = channels.values.flatten().filter { it.name in saved }
+        return if (found.isEmpty() && saved.isNotEmpty()) suggest(station) else found
+    }
+
+    private fun quality(name: String): Int {
+        val n = name.uppercase()
+        return when {
             "4K" in n || "UHD" in n -> 0
-            "FHD" in n -> 1
-            "HD" in n -> 2
+            "FHD" in n || "FULL" in n || "1080" in n -> 1
+            "HD" in n || "720" in n -> 2
             else -> 3
         }
+    }
+
+    fun find(guide: List<String>): List<IptvChannel> =
+        guide.flatMap { linked(it) }.distinctBy { it.url }.sortedBy { quality(it.name) }
+
+    private fun showStations(a: Activity, guide: List<String>, onDone: () -> Unit) {
+        val common = listOf("ESPN", "SporTV", "Premiere", "Globo", "CazéTV", "SportyNet", "Xsports", "TNT")
+        val stations = (guide + common).distinctBy { compact(it) }.filter { !it.endsWith("+") }
+        panel(a, "Canais por emissora", stations.map { st ->
+            row(a, listOf(chip(a, "$st  (${linked(st).size})") { showChannels(a, st, onDone) }))
+        })
+    }
+
+    private fun showChannels(a: Activity, station: String, onDone: () -> Unit) {
+        val chosen = linked(station).map { it.name }.toMutableSet()
+        val list = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        val search = EditText(a).apply {
+            hint = "Buscar outro canal na lista"
+            setSingleLine()
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#94A3B8"))
+        }
+        fun fill(query: String) {
+            list.removeAllViews()
+            val q = compact(query)
+            val found = if (q.isEmpty()) suggest(station) else channels.values.flatten().filter { q in compact(it.name) }
+            val names = (chosen.toList() + found.map { it.name }).distinct().take(60)
+            names.forEach { name ->
+                var view: TextView? = null
+                view = chip(a, name) {
+                    if (!chosen.remove(name)) chosen.add(name)
+                    view?.isSelected = name in chosen
+                    prefs(a).edit().putStringSet("map_" + compact(station), chosen.toSet()).apply()
+                    onDone()
+                }
+                view.isSelected = name in chosen
+                view.background = shape(a, if (name in chosen) "#3B82F6" else "#1FFFFFFF")
+                list.addView(row(a, listOf(view)))
+            }
+        }
+        fill("")
+        val go = chip(a, "Buscar") { fill(search.text.toString()) }
+        val auto = chip(a, "Voltar ao automático") {
+            prefs(a).edit().remove("map_" + compact(station)).apply()
+            chosen.clear()
+            chosen.addAll(suggest(station).map { it.name })
+            fill("")
+            onDone()
+        }
+        panel(a, station, listOf(search, row(a, listOf(go, auto)), list))
     }
 
     /** Aviso no card quando nenhum canal é encontrado. */
@@ -72,15 +144,18 @@ object Iptv {
         var total = 0
         try {
             var name: String? = null
+            var id = ""
             conn.inputStream.bufferedReader().useLines { lines ->
                 for (line in lines) {
-                    if (line.startsWith("#EXTINF")) name = line.substringAfterLast(",").trim()
-                    else if (line.startsWith("http")) {
+                    if (line.startsWith("#EXTINF")) {
+                        name = line.substringAfterLast(",").trim()
+                        id = line.substringAfter("tvg-id=\"", "").substringBefore("\"")
+                    } else if (line.startsWith("http")) {
                         val n = name
                         name = null
                         // Filmes e séries ficam de fora para poupar memória
                         if (n == null || "/movie/" in line || "/series/" in line) continue
-                        map.getOrPut(key(n)) { mutableListOf() }.add(IptvChannel(n, line.trim()))
+                        map.getOrPut(key(n)) { mutableListOf() }.add(IptvChannel(n, line.trim(), id))
                         total++
                     }
                 }
@@ -93,6 +168,7 @@ object Iptv {
     }
 
     fun load(c: Context, onDone: () -> Unit) {
+        app = c.applicationContext
         val url = prefs(c).getString("url", null) ?: return
         if (channels.isNotEmpty()) return
         thread {
@@ -159,7 +235,8 @@ object Iptv {
     /** Fonte do botão Assistir quando o jogo tem YouTube e canal na lista. */
     fun preferIptv(c: Context) = prefs(c).getBoolean("prefer_iptv", false)
 
-    fun showSettings(a: Activity, onDone: () -> Unit) {
+    fun showSettings(a: Activity, guide: List<String>, onDone: () -> Unit) {
+        app = a.applicationContext
         val p = prefs(a)
         fun field(hint: String, key: String, type: Int = InputType.TYPE_TEXT_VARIATION_URI) =
             EditText(a).apply {
@@ -237,7 +314,7 @@ object Iptv {
             setTextColor(Color.parseColor("#94A3B8"))
             setPadding(a.px(4), a.px(8), 0, 0)
         }
-        dialog = panel(a, "Lista IPTV · v1.5 · ${channels.values.sumOf { it.size }} canais", listOf(row(a, modes), link, host, user, pass, delayTitle, row(a, delays), backupTitle, row(a, backups), row(a, listOf(save))))
+        dialog = panel(a, "Lista IPTV · v1.6 · ${channels.values.sumOf { it.size }} canais", listOf(row(a, modes), link, host, user, pass, delayTitle, row(a, delays), backupTitle, row(a, backups), row(a, listOf(chip(a, "Canais") { showStations(a, guide, onDone) }, save))))
     }
 
     /** Abre o primeiro (melhor qualidade); os outros ficam nas setas do player. */
