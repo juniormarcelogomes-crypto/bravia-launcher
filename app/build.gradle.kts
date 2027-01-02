@@ -11,8 +11,8 @@ android {
         applicationId = "com.joao.bravialauncher"
         minSdk = 28 // Android TV 9 (Pie)
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
 
         buildConfigField("String", "TMDB_API_KEY", "\"${System.getenv("TMDB_API_KEY") ?: ""}\"")
         buildConfigField("String", "API_FOOTBALL_KEY", "\"${System.getenv("API_FOOTBALL_KEY") ?: ""}\"")

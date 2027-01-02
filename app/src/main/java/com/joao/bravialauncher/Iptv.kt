@@ -32,14 +32,16 @@ object Iptv {
     private val quality = Regex("\\b(fhd|uhd|hd|sd|4k|h265|hevc|br)\\b")
 
     private fun prefs(c: Context) = c.getSharedPreferences("iptv", Context.MODE_PRIVATE)
-    private fun key(name: String) =
-        FootballRepository.normName(name).replace(quality, " ").trim().replace("  ", " ")
+    // Ignora "BR:", "[ALT]", "(...)", qualidade e espaços: "CAZE TV FHD [ALT]" = "CazéTV"
+    private val extras = Regex("\\[.*?]|\\(.*?\\)|^\\s*\\w{2,3}\\s*[:|]")
+    private fun key(name: String) = FootballRepository.normName(name.replace(extras, " "))
+        .replace(quality, " ").replace(" ", "")
 
     /** Todas as versões (FHD, HD, SD) só dos canais que o guia indica para o jogo. */
     fun find(guide: List<String>): List<IptvChannel> = guide.flatMap { g ->
         val k = key(g)
-        val found = channels[k] ?: channels["$k 1"]
-            ?: if (k == "globo") channels.entries.firstOrNull { it.key.startsWith("globo ") }?.value else null
+        val found = channels[k] ?: channels["${k}1"]
+            ?: if (k == "globo") channels.entries.firstOrNull { it.key.startsWith("globo") && it.key != "globonews" && it.key != "globoplay" }?.value else null
         found.orEmpty()
     }.distinctBy { it.url }.sortedBy {
         // Melhor qualidade primeiro
@@ -84,7 +86,12 @@ object Iptv {
     fun load(c: Context, onDone: () -> Unit) {
         val url = prefs(c).getString("url", null) ?: return
         if (channels.isNotEmpty()) return
-        thread { if (runCatching { download(url) }.getOrDefault(0) > 0) onDone() }
+        thread {
+            if (runCatching { download(url) }.getOrDefault(0) > 0) onDone()
+            else (c as? Activity)?.let { a ->
+                a.runOnUiThread { Toast.makeText(a, "Lista IPTV não carregou", Toast.LENGTH_LONG).show() }
+            }
+        }
     }
 
     private fun Context.px(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -141,7 +148,7 @@ object Iptv {
     }
 
     /** Mostrar o IPTV como reserva nos jogos que têm YouTube. */
-    fun backup(c: Context) = prefs(c).getBoolean("backup", false)
+    fun backup(c: Context) = prefs(c).getBoolean("backup", true)
 
     fun showSettings(a: Activity, onDone: () -> Unit) {
         val p = prefs(a)
@@ -221,7 +228,7 @@ object Iptv {
             setTextColor(Color.parseColor("#94A3B8"))
             setPadding(a.px(4), a.px(8), 0, 0)
         }
-        dialog = panel(a, "Lista IPTV", listOf(row(a, modes), link, host, user, pass, delayTitle, row(a, delays), backupTitle, row(a, backups), row(a, listOf(save))))
+        dialog = panel(a, "Lista IPTV · v1.2 · ${channels.values.sumOf { it.size }} canais", listOf(row(a, modes), link, host, user, pass, delayTitle, row(a, delays), backupTitle, row(a, backups), row(a, listOf(save))))
     }
 
     /** Abre o primeiro (melhor qualidade); os outros ficam nas setas do player. */
