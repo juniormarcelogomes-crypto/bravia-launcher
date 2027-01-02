@@ -54,6 +54,15 @@ object Iptv {
         }
     }
 
+    /** Aviso no card quando nenhum canal é encontrado. */
+    fun diagnose(guide: List<String>): String {
+        val all = channels.values.flatten()
+        val keys = guide.map { key(it) }.filter { it.isNotEmpty() }
+        val similar = all.filter { c -> keys.any { it in key(c.name) } }.take(4)
+        return "IPTV: ${all.size} canais lidos, nenhum para ${guide.joinToString()}" +
+            if (similar.isEmpty()) "" else "\nParecidos: " + similar.joinToString(" | ") { it.name }
+    }
+
     /** Chamar fora da thread principal. Devolve quantos canais foram lidos. */
     private fun download(url: String): Int {
         val conn = URL(url).openConnection() as HttpURLConnection
@@ -147,8 +156,8 @@ object Iptv {
         }
     }
 
-    /** Mostrar o IPTV como reserva nos jogos que têm YouTube. */
-    fun backup(c: Context) = prefs(c).getBoolean("backup", true)
+    /** Fonte do botão Assistir quando o jogo tem YouTube e canal na lista. */
+    fun preferIptv(c: Context) = prefs(c).getBoolean("prefer_iptv", false)
 
     fun showSettings(a: Activity, onDone: () -> Unit) {
         val p = prefs(a)
@@ -187,15 +196,15 @@ object Iptv {
         // Vale na hora, sem precisar testar a lista de novo
         val backups = mutableListOf<TextView>()
         fun setBackup(on: Boolean) {
-            p.edit().putBoolean("backup", on).apply()
+            p.edit().putBoolean("prefer_iptv", on).apply()
             select(backups, if (on) 1 else 0)
             onDone()
         }
-        backups += chip(a, "Só YouTube") { setBackup(false) }
-        backups += chip(a, "YouTube + IPTV") { setBackup(true) }
-        select(backups, if (backup(a)) 1 else 0)
+        backups += chip(a, "YouTube primeiro") { setBackup(false) }
+        backups += chip(a, "IPTV primeiro") { setBackup(true) }
+        select(backups, if (preferIptv(a)) 1 else 0)
         val backupTitle = TextView(a).apply {
-            text = "Jogos com YouTube"
+            text = "Botão Assistir usa"
             setTextColor(Color.parseColor("#94A3B8"))
             setPadding(a.px(4), a.px(8), 0, 0)
         }
@@ -228,7 +237,7 @@ object Iptv {
             setTextColor(Color.parseColor("#94A3B8"))
             setPadding(a.px(4), a.px(8), 0, 0)
         }
-        dialog = panel(a, "Lista IPTV · v1.2 · ${channels.values.sumOf { it.size }} canais", listOf(row(a, modes), link, host, user, pass, delayTitle, row(a, delays), backupTitle, row(a, backups), row(a, listOf(save))))
+        dialog = panel(a, "Lista IPTV · v1.4 · ${channels.values.sumOf { it.size }} canais", listOf(row(a, modes), link, host, user, pass, delayTitle, row(a, delays), backupTitle, row(a, backups), row(a, listOf(save))))
     }
 
     /** Abre o primeiro (melhor qualidade); os outros ficam nas setas do player. */

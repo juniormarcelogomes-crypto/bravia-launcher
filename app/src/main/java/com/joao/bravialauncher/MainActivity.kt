@@ -1439,9 +1439,18 @@ class MainActivity : AppCompatActivity() {
                     ) showToast("Não foi possível abrir o vídeo")
                 })
             }
-            if (canWatch) buttons.add(cardButton("▶ Assistir ao vivo") { openMatchYouTube(match) })
-            if (iptv.isNotEmpty() && (!canWatch || Iptv.backup(this))) {
-                buttons.add(cardButton(if (canWatch) "Reserva: IPTV" else "▶ Assistir") { Iptv.play(this, iptv) })
+            // Um botão só; a fonte preferida é escolhida em Lista IPTV
+            if (iptv.isNotEmpty() && (!canWatch || Iptv.preferIptv(this))) {
+                buttons.add(cardButton("▶ Assistir") { Iptv.play(this, iptv) })
+            } else if (canWatch) {
+                buttons.add(cardButton("▶ Assistir") { openMatchYouTube(match) })
+            }
+            if (!finished && iptv.isEmpty()) {
+                card.addView(TextView(this).apply {
+                    text = Iptv.diagnose(match.channels)
+                    setTextColor(Color.parseColor("#FCD34D"))
+                    textSize = 10f
+                })
             }
             card.id = View.generateViewId()
             buttons.forEachIndexed { i, btn ->
