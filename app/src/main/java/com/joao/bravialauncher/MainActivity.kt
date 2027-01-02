@@ -229,7 +229,10 @@ class MainActivity : AppCompatActivity() {
                 else -> return@addOnGlobalFocusChangeListener
             }
             fun inside(v: View?): Boolean =
-                v != null && generateSequence(v) { it.parent as? View }.any { it === area }
+                v != null && generateSequence(v) { it.parent as? View }.any {
+                    // No Futebol, os ícones do topo também são alcançáveis
+                    it === area || (area.id == R.id.footballScroll && it.id == R.id.topBar)
+                }
             if (new != null && !inside(new)) {
                 area.post {
                     if (area.isShown && !inside(currentFocus)) {
@@ -1437,9 +1440,8 @@ class MainActivity : AppCompatActivity() {
                 })
             }
             if (canWatch) buttons.add(cardButton("▶ Assistir ao vivo") { openMatchYouTube(match) })
-            if (iptv.isNotEmpty()) {
-                val label = if (canWatch) "Alternativa: IPTV" else "▶ Assistir na ${iptv.first().name}"
-                buttons.add(cardButton(label) { Iptv.play(this, iptv) })
+            if (iptv.isNotEmpty() && (!canWatch || Iptv.backup(this))) {
+                buttons.add(cardButton(if (canWatch) "Reserva: IPTV" else "▶ Assistir") { Iptv.play(this, iptv) })
             }
             card.id = View.generateViewId()
             buttons.forEachIndexed { i, btn ->
